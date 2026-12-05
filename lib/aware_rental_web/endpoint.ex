@@ -11,9 +11,18 @@ defmodule AwareRentalWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  @max_json_body_bytes 2 * 1024 * 1024
+  @parsers Plug.Parsers.init(
+             parsers: [:urlencoded, :multipart, {:json, length: @max_json_body_bytes}],
+             pass: ["*/*"],
+             json_decoder: Phoenix.json_library()
+           )
+
   socket "/live", Phoenix.LiveView.Socket,
-    websocket: [connect_info: [session: @session_options]],
+    websocket: [connect_info: [session: @session_options], max_frame_size: 1_000_000],
     longpoll: [connect_info: [session: @session_options]]
+
+  plug AwareRentalWeb.Plugs.Uploads
 
   # Serve at "/" the static files from "priv/static" directory.
   #
@@ -43,13 +52,22 @@ defmodule AwareRentalWeb.Endpoint do
   plug Plug.RequestId
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
-  plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
-    pass: ["*/*"],
-    json_decoder: Phoenix.json_library()
+  plug :put_api_error_format
+  plug :parse_body
 
   plug Plug.MethodOverride
   plug Plug.Head
   plug Plug.Session, @session_options
   plug AwareRentalWeb.Router
+
+  defp put_api_error_format(%Plug.Conn{path_info: ["api" | _path]} = conn, _opts),
+    do: Phoenix.Controller.put_format(conn, "json")
+
+  defp put_api_error_format(conn, _opts), do: conn
+
+  defp parse_body(conn, _opts) do
+    Plug.Parsers.call(conn, @parsers)
+  rescue
+    exception -> Plug.Conn.WrapperError.reraise(conn, :error, exception, __STACKTRACE__)
+  end
 end

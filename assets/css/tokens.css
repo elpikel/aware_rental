@@ -1,0 +1,36 @@
+/* AwareRental design tokens.
+   Every AwareRental colour and the font family live here, and only here, as Tailwind theme variables,
+   so they are both CSS custom properties (var(--color-ink)) and utilities (bg-ink, fill-brand). */
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+
+  /* assets/js/hooks/property_map.js repeats ink, brand, muted, construction-border and planned-bg as literals: change it with them. */
+  --color-ink: #1f3a3d;
+  --color-brand: #2fcf9f;
+  --color-brand-strong: #0b6b55;
+  --color-brand-soft: #ddf6ee;
+  --color-ground: #f4f7f6;
+  --color-muted: #55696b;
+  --color-line: #dfe7e6;
+  --color-border: #c5d2d0;
+  --color-nav-muted: #b5c9c7;
+  --color-danger: #8a1c1c;
+  --color-danger-soft: #fdecec;
+
+  --color-status-available-bg: var(--color-brand-soft);
+  --color-status-available-text: var(--color-brand-strong);
+  --color-status-construction-bg: #dce6e4;
+  --color-status-construction-border: #9db0ae;
+  --color-status-planned-bg: #ffffff;
+  --color-status-planned-border: var(--color-muted);
+}
+
+@utility bg-hatched {
+  background-color: var(--color-status-construction-bg);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 4px,
+    color-mix(in srgb, var(--color-status-construction-border) 35%, transparent) 4px 5px
+  );
+}

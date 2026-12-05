@@ -23,7 +23,12 @@ end
 config :aware_rental, AwareRentalWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+default_uploads_dir =
+  :aware_rental |> :code.priv_dir() |> to_string() |> Path.join("static/uploads")
+
 if config_env() == :dev do
+  config :aware_rental, :uploads_dir, default_uploads_dir
+
   # Reload browser tabs when matching files change.
   config :aware_rental, AwareRentalWeb.Endpoint,
     live_reload: [
@@ -73,6 +78,8 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "example.com"
 
   config :aware_rental, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
+
+  config :aware_rental, :uploads_dir, System.get_env("UPLOADS_DIR", default_uploads_dir)
 
   config :aware_rental, AwareRentalWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],

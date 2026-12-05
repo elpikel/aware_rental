@@ -1,7 +1,9 @@
 /* See the Tailwind configuration guide for advanced usage
    https://tailwindcss.com/docs/configuration */
 
+@import "../vendor/maplibre-gl.css";
 @import "tailwindcss" source(none);
+@import "./tokens.css";
 @import "phoenix-colocated/aware_rental/colocated.css";
 @source "../css";
 @source "../js";
@@ -13,93 +15,189 @@
    The heroicons installation itself is managed by your mix.exs */
 @plugin "../vendor/heroicons";
 
-/* daisyUI Tailwind Plugin. */
-@plugin "daisyui/packages/bundle/daisyui" {
-  themes: false;
-}
-
-/* daisyUI theme plugin.
-  We ship with two themes, a light one inspired on Phoenix colors and a dark one inspired
-  on Elixir colors. Build your own at: https://daisyui.com/theme-generator/ */
-@plugin "daisyui/packages/bundle/daisyui-theme" {
-  name: "dark";
-  default: false;
-  prefersdark: true;
-  color-scheme: "dark";
-  --color-base-100: oklch(30.33% 0.016 252.42);
-  --color-base-200: oklch(25.26% 0.014 253.1);
-  --color-base-300: oklch(20.15% 0.012 254.09);
-  --color-base-content: oklch(97.807% 0.029 256.847);
-  --color-primary: oklch(58% 0.233 277.117);
-  --color-primary-content: oklch(96% 0.018 272.314);
-  --color-secondary: oklch(58% 0.233 277.117);
-  --color-secondary-content: oklch(96% 0.018 272.314);
-  --color-accent: oklch(60% 0.25 292.717);
-  --color-accent-content: oklch(96% 0.016 293.756);
-  --color-neutral: oklch(37% 0.044 257.287);
-  --color-neutral-content: oklch(98% 0.003 247.858);
-  --color-info: oklch(58% 0.158 241.966);
-  --color-info-content: oklch(97% 0.013 236.62);
-  --color-success: oklch(60% 0.118 184.704);
-  --color-success-content: oklch(98% 0.014 180.72);
-  --color-warning: oklch(66% 0.179 58.318);
-  --color-warning-content: oklch(98% 0.022 95.277);
-  --color-error: oklch(58% 0.253 17.585);
-  --color-error-content: oklch(96% 0.015 12.422);
-  --radius-selector: 0.25rem;
-  --radius-field: 0.25rem;
-  --radius-box: 0.5rem;
-  --size-selector: 0.21875rem;
-  --size-field: 0.21875rem;
-  --border: 1.5px;
-  --depth: 1;
-  --noise: 0;
-}
-
-@plugin "daisyui/packages/bundle/daisyui-theme" {
-  name: "light";
-  default: true;
-  prefersdark: false;
-  color-scheme: "light";
-  --color-base-100: oklch(98% 0 0);
-  --color-base-200: oklch(96% 0.001 286.375);
-  --color-base-300: oklch(92% 0.004 286.32);
-  --color-base-content: oklch(21% 0.006 285.885);
-  --color-primary: oklch(70% 0.213 47.604);
-  --color-primary-content: oklch(98% 0.016 73.684);
-  --color-secondary: oklch(55% 0.027 264.364);
-  --color-secondary-content: oklch(98% 0.002 247.839);
-  --color-accent: oklch(0% 0 0);
-  --color-accent-content: oklch(100% 0 0);
-  --color-neutral: oklch(44% 0.017 285.786);
-  --color-neutral-content: oklch(98% 0 0);
-  --color-info: oklch(62% 0.214 259.815);
-  --color-info-content: oklch(97% 0.014 254.604);
-  --color-success: oklch(70% 0.14 182.503);
-  --color-success-content: oklch(98% 0.014 180.72);
-  --color-warning: oklch(66% 0.179 58.318);
-  --color-warning-content: oklch(98% 0.022 95.277);
-  --color-error: oklch(58% 0.253 17.585);
-  --color-error-content: oklch(96% 0.015 12.422);
-  --radius-selector: 0.25rem;
-  --radius-field: 0.25rem;
-  --radius-box: 0.5rem;
-  --size-selector: 0.21875rem;
-  --size-field: 0.21875rem;
-  --border: 1.5px;
-  --depth: 1;
-  --noise: 0;
-}
-
 /* Add variants based on LiveView classes */
 @custom-variant phx-click-loading (.phx-click-loading&, .phx-click-loading &);
 @custom-variant phx-submit-loading (.phx-submit-loading&, .phx-submit-loading &);
 @custom-variant phx-change-loading (.phx-change-loading&, .phx-change-loading &);
 
-/* Use the data attribute for dark mode  */
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+/* Tailwind's preflight gives buttons the arrow cursor; every enabled button gets the pointer */
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+}
 
 /* Make LiveView wrapper divs transparent for layout */
 [data-phx-session], [data-phx-teleported-src] { display: contents }
 
-/* This file is for your main application CSS */
+/* Plus Jakarta Sans (OFL), self-hosted variable font, weights 200-800 */
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/PlusJakartaSans-latin-ext-wght.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  font-style: normal;
+  font-weight: 200 800;
+  font-display: swap;
+  src: url("/fonts/PlusJakartaSans-latin-wght.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* MapLibre popup in the app's font and ink colour */
+.maplibregl-popup-content {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-ink);
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.5rem;
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-ink) 18%, transparent);
+}
+
+.maplibregl-ctrl-attrib {
+  font-family: var(--font-sans);
+}
+
+/* Search filter bar. assets/js/hooks/filter_bar.js sets data-enhanced, data-scrolled and data-panel-open
+   on #filter-bar and --filter-bar-full-height (its height at the top of the list). Without the hook
+   everything stays visible and nothing sticks. The bar sticks with a negative top, so the full header
+   scrolls away until only its slim bottom strip is left; its height never changes while it is pinned,
+   so the rows under it never jump. */
+#filter-bar {
+  --filter-bar-slim-height: 3.75rem;
+  /* Three tracks so the wide sort select (spanning two) never squeezes the heading. */
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "heading heading toggle"
+    "panel panel panel"
+    "count count count"
+    "sort sort sort";
+}
+
+#filter-bar #sort-field { justify-self: end; }
+
+/* At the top of the list the count has a line of its own, so the longer text of a list narrowed by the
+   map never runs under the sort select; the sort label sits beside its select to keep the header short. */
+#filter-bar:not([data-scrolled]) #results-count { padding-bottom: 0; }
+#filter-bar:not([data-scrolled]) #sort-field { width: 100%; }
+
+#filter-bar:not([data-scrolled]) #sort-field > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+#filter-bar:not([data-scrolled]) #sort-field label { margin-bottom: 0; }
+
+#filter-bar:not([data-scrolled]) #sort-field label + span {
+  width: 15rem;
+  max-width: 65%;
+}
+
+#filter-bar #search-heading { grid-area: heading; }
+#filter-bar #toggle-filters { grid-area: toggle; }
+#filter-bar #filters-panel { grid-area: panel; }
+#filter-bar #results-count { grid-area: count; }
+#filter-bar #sort-field { grid-area: sort; }
+
+#filter-bar[data-enhanced] {
+  position: sticky;
+  top: calc(var(--filter-bar-slim-height) - var(--filter-bar-full-height, var(--filter-bar-slim-height)));
+}
+
+#filter-bar[data-enhanced]:not([data-panel-open]) #filters-panel,
+#filter-bar[data-enhanced]:not([data-panel-open]) #toggle-filters-hide-label,
+#filter-bar[data-scrolled] #search-heading {
+  display: none;
+}
+
+#filter-bar[data-enhanced]:not([data-panel-open]):not([data-scrolled]) {
+  grid-template-areas:
+    "heading heading toggle"
+    "count count count"
+    "sort sort sort";
+}
+
+#filter-bar[data-enhanced]:not([data-panel-open]):not([data-scrolled]) #toggle-filters-show-label,
+#filter-bar[data-scrolled]:not([data-panel-open]) #toggle-filters-compact-label {
+  display: inline;
+}
+
+#filter-bar[data-scrolled] {
+  min-height: var(--filter-bar-full-height);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "toggle count sort";
+  align-content: end;
+  align-items: center;
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--color-ink) 28%, transparent);
+}
+
+#filter-bar[data-scrolled] #toggle-filters {
+  align-self: center;
+  margin: 0 0 0 -0.5rem;
+}
+
+#filter-bar[data-scrolled] #results-count {
+  align-self: center;
+  justify-self: end;
+  padding-bottom: 0;
+}
+
+/* In the slim bar a list narrowed by the map reads "37 z 5 000". */
+#filter-bar[data-scrolled] #results-count [data-role="results-label"],
+#filter-bar[data-scrolled] #results-count [data-role="results-on-map"],
+#filter-bar[data-scrolled] #results-count [data-role="results-bracket"] {
+  display: none;
+}
+
+#filter-bar[data-scrolled] #results-count [data-role="results-total"] {
+  margin-left: 0.25em;
+}
+
+#filter-bar[data-scrolled] #sort-field {
+  align-self: center;
+  width: 9rem;
+}
+
+#filter-bar[data-scrolled] #sort-field label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#filter-bar[data-scrolled] #filters-panel {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  margin: 0.25rem 1rem 0;
+  max-height: calc(100dvh - var(--filter-bar-slim-height) - 1rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  box-shadow: 0 12px 28px -12px color-mix(in srgb, var(--color-ink) 35%, transparent);
+}
+
+@media (min-width: 40rem) {
+  #filter-bar[data-scrolled] #sort-field { width: 12rem; }
+  #filter-bar[data-scrolled] #filters-panel { margin-inline: 1.5rem; }
+}
+
+/* From lg up the list scrolls below the 4rem site header */
+@media (min-width: 64rem) {
+  #filter-bar[data-scrolled] #filters-panel {
+    max-height: calc(100dvh - 4rem - var(--filter-bar-slim-height) - 1rem);
+  }
+}

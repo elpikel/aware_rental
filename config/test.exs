@@ -1,5 +1,8 @@
 import Config
 
+# Only in tests, remove the complexity from the password hashing algorithm
+config :bcrypt_elixir, :log_rounds, 1
+
 # Configure your database
 #
 # The MIX_TEST_PARTITION environment variable can be used
@@ -19,6 +22,17 @@ config :aware_rental, AwareRentalWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4002],
   secret_key_base: "KhVqsgRFKJzOjX9mnUJ07mwpzMKraCTQxJA+auouI+MXJdaDKVBLroS6CwSqZqNQ",
   server: false
+
+# Uploaded photos go to a temporary directory, unique per run and removed after the suite
+config :aware_rental,
+       :uploads_dir,
+       Path.join(
+         System.tmp_dir!(),
+         "aware_rental_uploads_#{System.get_env("MIX_TEST_PARTITION")}_#{System.os_time(:nanosecond)}"
+       )
+
+# Seeds may insert example data only in dev and test
+config :aware_rental, :seed_examples, true
 
 # In test we don't send emails
 config :aware_rental, AwareRental.Mailer, adapter: Swoosh.Adapters.Test

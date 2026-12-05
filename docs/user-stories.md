@@ -2,10 +2,9 @@
 
 The first version of AwareRental as user stories, from the [specification](https://claude.ai/artifact/HBPpxvDV94uBd2osNUYUoG) and the [designs](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8), both as of 2026-12-05. Where the two differ, the design is followed, because it is newer; each difference is listed under [Where the design goes beyond the specification](#where-the-design-goes-beyond-the-specification).
 
-Terms are those of `CONTEXT.md`. Two terms are used here that it doesn't define yet; both names are proposals:
+Terms are those of `CONTEXT.md`.
 
-- **Space Request** (Zapotrzebowanie): a Tenant's description of the space they need, sent to every Owner with matching space rather than about one Property.
-- **Unit** (Moduł): a separately rentable part of a Property, with its own area and status.
+Since ADR-0001, a Property is located by **Voivodeship**, not by one of the specification's 11 Markets: wherever a story below says Market as a place a Property is in, read Voivodeship.
 
 Interface labels are quoted in Polish, as they appear on screen. A story marked **Blocked** can't be finished until the numbered [open decision](#open-decisions) is settled.
 
@@ -14,7 +13,7 @@ Interface labels are quoted in Polish, as they appear on screen. A story marked 
 | Search | T1–T9 | [Wyszukiwarka](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-SearchB) |
 | Property page | T10–T15 | [Nieruchomość](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-PropertyB) |
 | Space Request | T16–T18 | [Zgłoś zapotrzebowanie](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-Zapotrzebowanie) |
-| Market and guides | T19–T21 | [Rynek i poradniki](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-Rynek) |
+| Market and guides | T19–T21 (dropped) | [Rynek i poradniki](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-Rynek) |
 | For owners | O1–O3 | [Dla właścicieli](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-DlaWlascicieli) |
 | Owner sign-in | O4–O6 | [Logowanie właściciela](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-Logowanie) |
 | Owner panel | O7–O13 | [Panel właściciela](https://claude.ai/artifact/ToSVZbfhDW42FLsPwE2Fy8#artboard-OwnerB) |
@@ -32,7 +31,7 @@ A Tenant uses every screen below without an account and without paying.
 **T1. See Properties on a map and in a list.**
 As a Tenant, I want to see the Properties as a list beside a map, so that I can judge location and details together.
 - Each Property is one point on the map and one row in the list.
-- Selecting a row or a point selects the same Property in both, turns its point into a label with its name and shows its card on the map.
+- Selecting a row or a point selects the same Property in both and turns its point into a label with its name; clicking a point also scrolls the list to its row. (The card on the map was dropped on 2026-12-05: the row carries the same facts.)
 - Hovering a point enlarges it and shows the Property's name.
 - The legend explains the three point statuses: available now, under construction, planned.
 - The map zooms with "+" and "−".
@@ -76,12 +75,12 @@ As a Tenant, I want to sort by rent, area or availability date, so that the most
 
 **T8. Nothing matches.**
 As a Tenant whose filters match nothing, I want to be told and offered a Space Request, so that my search doesn't end there.
-- The list says "Żadna nieruchomość nie spełnia tych filtrów" and the map card disappears.
+- The list says "Żadna nieruchomość nie spełnia tych filtrów" and the map shows no points.
 - The Space Request banner stays under the list.
 
 **T9. Open a Property.**
-As a Tenant, I want to open the page of the Property I selected, so that I can read its details.
-- "Zobacz nieruchomość" on the map card opens that Property's page.
+As a Tenant, I want to open a Property's page from its row in the list, so that I can read its details.
+- The ">" link on a Property's row opens that Property's page.
 
 ### Property page
 
@@ -135,22 +134,7 @@ As a Tenant, I want to choose between showing my company name and showing only t
 
 ### Market and guides
 
-**T19. See a Market's data.**
-As a Tenant, I want vacancy, base rents, existing space and space under construction for a Market, so that I can judge an offer against it.
-- Choosing a Market shows its data with the update date and the source.
-- It shows how many Properties AwareRental has there, with a link to the search set to that Market.
-- **Blocked** by decision 5.
-
-**T20. Work out the total cost of a lease.**
-As a Tenant, I want to calculate monthly and yearly cost from area, base rent and service charge, so that I can compare offers.
-- Monthly cost is area × (base rent + service charge); yearly is twelve times that.
-- Without an area and a rent it shows a prompt instead of a number.
-- Opened from a Property page, it starts with that Property's area, rent and service charge.
-
-**T21. Read guides and quarterly reports.**
-As a Tenant, I want guides and market reports, so that I understand an offer before I talk to the Owner.
-- Guides open as articles; reports open as PDF.
-- A Property page links to the report for its Market.
+**Dropped on 2026-12-05.** T19 (market data), T20 (cost calculator) and T21 (guides and reports) were built as a "Rynek" page and then removed: with no market data source (open decision 5) and no written guides, the page showed only AwareRental's own offer counts and a calculator with empty fields. They can return when there is real market data or content.
 
 ## Owner
 
@@ -253,9 +237,10 @@ As an Owner with many Properties, I want to upload a CSV or Excel file, so that 
 
 **O19. Connect my system.**
 As an Owner, I want my own system or CRM to send availability changes, so that my offers update themselves.
-- An access key, a sync frequency (hourly, daily, manual only) and the time of the last sync.
-- "Połącz" and "Rozłącz"; "Synchronizuj teraz" while connected.
-- A link to the API documentation.
+- An access key, shown once, and the time it was last used.
+- "Połącz", "Wygeneruj nowy klucz" and "Rozłącz".
+- The API reference on the page; the full document is `docs/api/units.md`.
+- Built as a push API: the Owner's system sends changes. The design's sync frequency and "Synchronizuj teraz" are not built, because nothing defines where AwareRental would pull from.
 
 **O20. See the import history.**
 As an Owner, I want each import's date, source and counts of added, changed and failed rows, so that I can check what changed and when.
@@ -297,6 +282,32 @@ As an Owner, I want the share of active Space Requests by Market, area band, mov
 As an Owner, I want the Space Requests that fit my free Units, with a way to answer, so that I can reach a Tenant who hasn't found me.
 - "Odpowiedz" starts a conversation that then appears in my Inquiries.
 - Whether I see the Tenant's company name follows their choice (T18).
+
+## Search engines
+
+Added on 2026-12-05, after the specification: nothing in it or in the designs covers this.
+
+**S1. Be found by search engines.**
+As the business, I want every public page to describe itself to search engines, so that Tenants searching for warehouse space find AwareRental.
+- Each page has its own title, description and canonical address, and a preview for social sharing.
+- Panel, sign-in and filtered search pages are kept out of search results.
+
+**S2. Readable Property addresses.**
+As a Tenant, I want a Property's address to name it, so that I can tell what a link is before opening it.
+- `/nieruchomosci/123-panattoni-park-pruszkow-vi`; the bare id redirects there.
+
+**S3. Rich results for a Property.**
+As the business, I want each Property page to carry structured data, so that search engines can show its name, place and size.
+
+**S4. A page per Voivodeship.**
+As a Tenant searching for "magazyny do wynajęcia" in my region, I want a page for that Voivodeship, so that I land on its Properties directly.
+
+**S5. A sitemap and crawler rules.**
+As the business, I want a sitemap of all published Properties and rules for crawlers, so that new Properties are indexed quickly and private pages are not.
+
+**S6. Fast pages.**
+As a Tenant, I want pages to load quickly, so that I don't give up; search engines rank on this too.
+- The map script loads only on pages that show a map.
 
 ## Where the design goes beyond the specification
 

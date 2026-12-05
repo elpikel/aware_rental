@@ -5,6 +5,8 @@ defmodule AwareRentalWeb.Layouts do
   """
   use AwareRentalWeb, :html
 
+  alias AwareRentalWeb.SEO
+
   # Embed all files in layouts/* within this module.
   # The default root.html.heex file contains the HTML
   # skeleton of your application, namely HTML headers
@@ -20,7 +22,7 @@ defmodule AwareRentalWeb.Layouts do
 
   ## Examples
 
-      <Layouts.app flash={@flash}>
+      <Layouts.app flash={@flash} current_scope={@current_scope}>
         <h1>Content</h1>
       </Layouts.app>
 
@@ -31,49 +33,91 @@ defmodule AwareRentalWeb.Layouts do
     default: nil,
     doc: "the current [scope](https://phoenix.hexdocs.pm/scopes.html)"
 
+  attr :current, :atom,
+    default: nil,
+    values: [:search, :for_owners, :space_request, nil],
+    doc: "the menu entry of the current page"
+
   slot :inner_block, required: true
 
   def app(assigns) do
-    ~H"""
-    <header class="navbar px-4 sm:px-6 lg:px-8">
-      <div class="flex-1">
-        <a href="/" class="flex-1 flex w-fit items-center gap-2">
-          <img src={~p"/images/logo.svg"} width="36" />
-          <span class="text-sm font-semibold">v{Application.spec(:phoenix, :vsn)}</span>
-        </a>
-      </div>
-      <div class="flex-none">
-        <ul class="flex px-1 space-x-4 items-center">
-          <li>
-            <a href="https://phoenixframework.org/" class="btn btn-ghost">Website</a>
-          </li>
-          <li>
-            <a href="https://github.com/phoenixframework/phoenix" class="btn btn-ghost">GitHub</a>
-          </li>
-          <li>
-            <.theme_toggle />
-          </li>
-          <li>
-            <a href="https://phoenix.hexdocs.pm/overview.html" class="btn btn-primary">
-              Get Started <span aria-hidden="true">&rarr;</span>
-            </a>
-          </li>
-        </ul>
-      </div>
-    </header>
+    assigns = assign(assigns, :nav_entries, nav_entries())
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
-      <div class="mx-auto max-w-2xl space-y-4">
+    ~H"""
+    <div class="flex min-h-dvh flex-col lg:h-dvh">
+      <.site_header nav_label="Menu główne">
+        <.nav_links id="main-menu-links" entries={@nav_entries} current={@current} />
+        <ul id="account-links" class={account_links_classes()}>
+          <%= if @current_scope do %>
+            <li class="flex">
+              <a id="panel-link" href={~p"/panel"} class={nav_link_classes()}>Panel</a>
+            </li>
+            <li class="flex"><.logout_link /></li>
+          <% else %>
+            <li class="flex">
+              <a id="owner-login-link" href={~p"/logowanie"} class={owner_login_link_classes()}>
+                Logowanie właściciela
+              </a>
+            </li>
+          <% end %>
+        </ul>
+      </.site_header>
+
+      <main class="flex min-h-0 w-full flex-1 flex-col">
         {render_slot(@inner_block)}
-      </div>
-    </main>
+      </main>
+    </div>
 
     <.flash_group flash={@flash} />
     """
   end
 
   @doc """
-  Shows the flash group with standard titles and content.
+  Renders the Owner panel layout: the header with the Owner menu.
+
+  ## Examples
+
+      <Layouts.panel flash={@flash} current_scope={@current_scope} current={:overview}>
+        <h1>Content</h1>
+      </Layouts.panel>
+
+  """
+  attr :flash, :map, required: true, doc: "the map of flash messages"
+  attr :current_scope, :map, required: true, doc: "the signed-in Owner's scope"
+
+  attr :current, :atom,
+    required: true,
+    values: [:overview, :inquiries, :demand, :rents, :add_property, :data_sources],
+    doc: "the Owner menu entry of the current page"
+
+  slot :inner_block, required: true
+
+  def panel(assigns) do
+    assigns = assign(assigns, :nav_entries, panel_nav_entries())
+
+    ~H"""
+    <div class="flex min-h-dvh flex-col">
+      <.site_header nav_label="Menu właściciela">
+        <.nav_links id="panel-menu-links" entries={@nav_entries} current={@current} />
+        <ul id="panel-account-links" class={account_links_classes()}>
+          <li class="flex">
+            <a id="tenant-view-link" href={~p"/"} class={nav_link_classes()}>Widok najemcy</a>
+          </li>
+          <li class="flex"><.logout_link /></li>
+        </ul>
+      </.site_header>
+
+      <main class="flex w-full flex-1 flex-col">
+        {render_slot(@inner_block)}
+      </main>
+    </div>
+
+    <.flash_group flash={@flash} />
+    """
+  end
+
+  @doc """
+  Shows the flash notices.
 
   ## Examples
 
@@ -84,77 +128,267 @@ defmodule AwareRentalWeb.Layouts do
 
   def flash_group(assigns) do
     ~H"""
-    <div id={@id} aria-live="polite">
+    <div
+      id={@id}
+      aria-live="polite"
+      class="pointer-events-none fixed top-4 right-4 z-50 flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2"
+    >
       <.flash kind={:info} flash={@flash} />
       <.flash kind={:error} flash={@flash} />
-
-      <.flash
-        id="client-error"
-        kind={:error}
-        title={gettext("We can't find the internet")}
-        phx-disconnected={
-          show(".phx-client-error #client-error")
-          |> JS.remove_attribute("hidden", to: ".phx-client-error #client-error")
-        }
-        phx-connected={hide("#client-error") |> JS.set_attribute({"hidden", ""})}
-        hidden
-      >
-        {gettext("Attempting to reconnect")}
-        <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
-      </.flash>
-
-      <.flash
-        id="server-error"
-        kind={:error}
-        title={gettext("Something went wrong!")}
-        phx-disconnected={
-          show(".phx-server-error #server-error")
-          |> JS.remove_attribute("hidden", to: ".phx-server-error #server-error")
-        }
-        phx-connected={hide("#server-error") |> JS.set_attribute({"hidden", ""})}
-        hidden
-      >
-        {gettext("Attempting to reconnect")}
-        <.icon name="hero-arrow-path" class="ml-1 size-3 motion-safe:animate-spin" />
-      </.flash>
     </div>
     """
   end
 
   @doc """
-  Provides dark vs light theme toggle based on themes defined in app.css.
+  Renders a page's search and social tags in the root layout's head.
 
-  See <head> in root.html.heex which applies the theme before page load.
+  ## Examples
+
+      <.seo_tags seo={assigns[:seo]} />
   """
-  def theme_toggle(assigns) do
+  attr :seo, SEO, default: nil, doc: "the page's metadata; a missing one gives the site default"
+
+  def seo_tags(assigns) do
+    assigns = assign(assigns, :seo, assigns.seo || SEO.default())
+
     ~H"""
-    <div class="card relative flex flex-row items-center border-2 border-base-300 bg-base-300 rounded-full">
-      <div class="absolute w-1/3 h-full rounded-full border-1 border-base-200 bg-base-100 brightness-200 left-0 [[data-theme=light]_&]:left-1/3 [[data-theme=dark]_&]:left-2/3 [[data-theme-source=system]_&]:!left-0 transition-[left]" />
-
-      <button
-        class="flex p-2 cursor-pointer w-1/3"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="system"
-      >
-        <.icon name="hero-computer-desktop-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
-
-      <button
-        class="flex p-2 cursor-pointer w-1/3"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="light"
-      >
-        <.icon name="hero-sun-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
-
-      <button
-        class="flex p-2 cursor-pointer w-1/3"
-        phx-click={JS.dispatch("phx:set-theme")}
-        data-phx-theme="dark"
-      >
-        <.icon name="hero-moon-micro" class="size-4 opacity-75 hover:opacity-100" />
-      </button>
-    </div>
+    <meta :if={@seo.description} name="description" content={@seo.description} />
+    <meta :if={@seo.robots == :noindex} name="robots" content="noindex, nofollow" />
+    <link
+      :if={@seo.canonical_path}
+      rel="canonical"
+      href={SEO.absolute_url(@seo.canonical_path)}
+    />
+    <%= if @seo.title do %>
+      <meta property="og:title" content={@seo.title} />
+      <meta :if={@seo.description} property="og:description" content={@seo.description} />
+      <meta
+        :if={@seo.canonical_path}
+        property="og:url"
+        content={SEO.absolute_url(@seo.canonical_path)}
+      />
+      <meta property="og:site_name" content={SEO.site_name()} />
+      <meta property="og:type" content={@seo.og_type} />
+      <meta property="og:locale" content="pl_PL" />
+      <meta :if={@seo.image_url} property="og:image" content={@seo.image_url} />
+      <meta
+        name="twitter:card"
+        content={if(@seo.image_url, do: "summary_large_image", else: "summary")}
+      />
+    <% end %>
+    <script :if={@seo.json_ld} type="application/ld+json">
+      <%= raw(Jason.encode!(@seo.json_ld, escape: :html_safe)) %>
+    </script>
     """
+  end
+
+  @doc """
+  Opens the connection to the map tile server early, on pages that show a map.
+
+  ## Examples
+
+      <.map_preconnect map_style_url={assigns[:map_style_url]} />
+  """
+  attr :map_style_url, :string, default: nil, doc: "the map style of a page with a map"
+
+  def map_preconnect(assigns) do
+    ~H"""
+    <link :if={@map_style_url} rel="preconnect" href={origin(@map_style_url)} crossorigin />
+    """
+  end
+
+  attr :nav_label, :string, required: true
+  slot :inner_block, required: true
+
+  defp site_header(assigns) do
+    ~H"""
+    <header class="relative flex min-h-16 shrink-0 items-stretch justify-between gap-4 bg-ink px-4 text-white md:gap-8 md:px-8">
+      <a
+        id="logo-link"
+        href={~p"/"}
+        class="flex items-center gap-2.5 text-[19px] leading-none transition-opacity hover:opacity-90"
+      >
+        <svg viewBox="0 0 32 32" class="size-7" aria-hidden="true">
+          <rect x="2" y="2" width="13" height="13" rx="3" fill="white" />
+          <rect x="17" y="2" width="13" height="13" rx="3" fill="white" />
+          <rect x="2" y="17" width="13" height="13" rx="3" fill="white" />
+          <rect x="17" y="17" width="13" height="13" rx="3" class="fill-brand" />
+        </svg>
+        <span><span class="font-extrabold">Aware</span><span class="font-medium">Rental</span></span>
+      </a>
+
+      <button
+        type="button"
+        id="nav-toggle"
+        aria-controls="main-nav"
+        aria-expanded="false"
+        aria-label="Menu"
+        phx-click={toggle_main_nav()}
+        class={[
+          "-mr-2 inline-flex size-11 items-center justify-center self-center rounded-lg text-white md:hidden",
+          "transition-colors duration-150 hover:bg-white/10",
+          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        ]}
+      >
+        <.icon name="hero-bars-3" class="size-6" />
+      </button>
+
+      <nav
+        id="main-nav"
+        aria-label={@nav_label}
+        class={[
+          "absolute inset-x-0 top-full z-40 hidden border-t border-white/10 bg-ink shadow-lg",
+          "md:static md:z-auto md:flex md:items-stretch md:border-0 md:bg-transparent md:shadow-none"
+        ]}
+      >
+        {render_slot(@inner_block)}
+      </nav>
+    </header>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :entries, :list, required: true
+  attr :current, :atom, required: true
+
+  defp nav_links(assigns) do
+    ~H"""
+    <ul id={@id} class="flex flex-col px-4 py-2 md:flex-row md:items-stretch md:gap-6 md:p-0">
+      <li :for={entry <- @entries} class="flex">
+        <a
+          id={entry.id}
+          href={entry.href}
+          aria-current={current_entry?(entry, @current) && "page"}
+          class={if(entry[:call_to_action], do: call_to_action_classes(), else: nav_link_classes())}
+        >
+          <span
+            :if={entry[:call_to_action]}
+            class={[
+              "rounded-full border border-brand px-4 py-1.5 font-semibold text-brand",
+              "transition-colors duration-150 group-hover:bg-brand group-hover:text-ink",
+              "group-aria-[current=page]:bg-brand group-aria-[current=page]:text-ink"
+            ]}
+          >
+            {entry.label}
+          </span>
+          <span :if={!entry[:call_to_action]}>{entry.label}</span>
+        </a>
+      </li>
+    </ul>
+    """
+  end
+
+  defp logout_link(assigns) do
+    ~H"""
+    <.link id="logout-link" href={~p"/wyloguj"} method="delete" class={nav_link_classes()}>
+      Wyloguj
+    </.link>
+    """
+  end
+
+  defp current_entry?(%{current: current}, current) when not is_nil(current), do: true
+  defp current_entry?(_entry, _current), do: false
+
+  defp panel_nav_entries do
+    [
+      %{
+        id: "panel-nav-overview",
+        href: ~p"/panel",
+        current: :overview,
+        label: "Powierzchnia i najemcy"
+      },
+      %{
+        id: "panel-nav-inquiries",
+        href: ~p"/panel/zapytania",
+        current: :inquiries,
+        label: "Zapytania"
+      },
+      %{
+        id: "panel-nav-demand",
+        href: ~p"/panel/popyt",
+        current: :demand,
+        label: "Popyt"
+      },
+      %{
+        id: "panel-nav-offers",
+        href: ~p"/panel#oferty",
+        label: "Wszystkie oferty"
+      },
+      %{
+        id: "panel-nav-add-property",
+        href: ~p"/panel/nieruchomosci/nowa",
+        current: :add_property,
+        label: "Dodaj nieruchomość"
+      },
+      %{
+        id: "panel-nav-data-sources",
+        href: ~p"/panel/zrodla-danych",
+        current: :data_sources,
+        label: "Źródła danych"
+      }
+    ]
+  end
+
+  defp nav_entries do
+    [
+      %{id: "nav-search", href: ~p"/", current: :search, label: "Szukaj powierzchni"},
+      %{
+        id: "nav-for-owners",
+        href: ~p"/dla-wlascicieli",
+        current: :for_owners,
+        label: "Dla właścicieli"
+      },
+      %{
+        id: "nav-space-request",
+        href: ~p"/zapotrzebowanie",
+        current: :space_request,
+        label: "Zgłoś zapotrzebowanie",
+        call_to_action: true
+      }
+    ]
+  end
+
+  defp toggle_main_nav do
+    "hidden"
+    |> JS.toggle_class(to: "#main-nav")
+    |> JS.toggle_attribute({"aria-expanded", "true", "false"}, to: "#nav-toggle")
+  end
+
+  defp account_links_classes do
+    [
+      "flex flex-col border-t border-white/10 px-4 py-2",
+      "md:ml-6 md:flex-row md:items-center md:gap-4 md:border-0 md:p-0"
+    ]
+  end
+
+  defp owner_login_link_classes do
+    [
+      "flex min-h-11 w-full items-center px-3 text-sm font-semibold text-white transition-colors",
+      "md:w-auto md:rounded-lg md:border md:border-white/30 md:px-4 md:hover:border-white md:hover:bg-white/10",
+      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+    ]
+  end
+
+  defp nav_link_classes do
+    [
+      "flex min-h-11 w-full items-center px-3 text-sm text-nav-muted transition-colors hover:text-white",
+      "md:w-auto md:px-1",
+      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+      "aria-[current=page]:font-bold aria-[current=page]:text-white",
+      "aria-[current=page]:shadow-[inset_3px_0_0_var(--color-brand)]",
+      "md:aria-[current=page]:shadow-[inset_0_-3px_0_var(--color-brand)]"
+    ]
+  end
+
+  defp call_to_action_classes do
+    [
+      "group flex min-h-11 w-full items-center px-3 text-sm md:w-auto md:px-0",
+      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+    ]
+  end
+
+  defp origin(url) do
+    %URI{scheme: scheme, host: host, port: port} = URI.parse(url)
+    URI.to_string(%URI{scheme: scheme, host: host, port: port})
   end
 end

@@ -12,8 +12,7 @@ defmodule AwareRental.Application do
       AwareRental.Repo,
       {DNSCluster, query: Application.get_env(:aware_rental, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: AwareRental.PubSub},
-      # Start a worker by calling: AwareRental.Worker.start_link(arg)
-      # {AwareRental.Worker, arg},
+      {Task.Supervisor, name: AwareRental.Imports.ReaderSupervisor, max_children: 4},
       # Start to serve requests, typically the last entry
       AwareRentalWeb.Endpoint
     ]

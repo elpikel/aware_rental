@@ -11,6 +11,8 @@ config :aware_rental,
   ecto_repos: [AwareRental.Repo],
   generators: [timestamp_type: :utc_datetime]
 
+config :aware_rental, :map_style_url, "https://tiles.openfreemap.org/styles/positron"
+
 # Configure the endpoint
 config :aware_rental, AwareRentalWeb.Endpoint,
   url: [host: "localhost"],
@@ -36,12 +38,24 @@ config :phoenix_live_view,
 # at the `config/runtime.exs`.
 config :aware_rental, AwareRental.Mailer, adapter: Swoosh.Adapters.Local
 
+config :aware_rental, :mail_from, "kontakt@awarerental.example"
+
+config :aware_rental, :team_email, "zespol@awarerental.example"
+
+config :aware_rental, :password_link_validity_hours, 24
+
+config :aware_rental, :availability_stale_after_days, 14
+
+config :aware_rental, AwareRental.Imports,
+  reader_max_heap_bytes: 256 * 1024 * 1024,
+  reader_timeout_ms: 15_000
+
 # Configure esbuild (the version is required)
 config :esbuild,
   version: "0.25.4",
   aware_rental: [
     args:
-      ~w(js/app.js --bundle --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
+      ~w(js/app.js --bundle --format=esm --splitting --target=es2022 --outdir=../priv/static/assets/js --external:/fonts/* --external:/images/* --alias:@=.),
     cd: Path.expand("../assets", __DIR__),
     env: %{"NODE_PATH" => [Path.expand("../deps", __DIR__), Mix.Project.build_path()]}
   ]

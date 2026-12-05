@@ -2,11 +2,11 @@
 
 @AGENTS.md
 
-A Polish platform where companies looking for warehouse or production space find it on a map and write directly to the Property's Owner. Nothing is built yet. Overview: `README.md`. Domain language: `CONTEXT.md`. Architecture: `ARCHITECTURE.md`. Product spec: https://claude.ai/artifact/HBPpxvDV94uBd2osNUYUoG
+A Polish platform where companies looking for warehouse or production space find it on a map and write directly to the Property's Owner. The first version is built: the Tenant's search, Property pages and Space Requests, and the Owner panel. Overview: `README.md`. Domain language: `CONTEXT.md`. Architecture: `ARCHITECTURE.md`. Product spec: https://claude.ai/artifact/HBPpxvDV94uBd2osNUYUoG
 
 ## Commands
 
-- `mix setup` - install deps, create and migrate the DB, build assets
+- `mix setup` - install deps, create and migrate the DB, load the example data, build assets
 - `mix phx.server` - run the app at http://localhost:4000
 - `mix test` - run all tests
 - `mix test path/to/test.exs:LINE` - run one test

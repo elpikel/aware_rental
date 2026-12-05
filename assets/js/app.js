@@ -24,12 +24,15 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/aware_rental"
 import topbar from "../vendor/topbar"
+import {PropertyMap} from "./hooks/property_map"
+import {LocationPicker} from "./hooks/location_picker"
+import {FilterBar} from "./hooks/filter_bar"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks},
+  hooks: {...colocatedHooks, PropertyMap, LocationPicker, FilterBar},
 })
 
 // Show progress bar on live navigation and form submits

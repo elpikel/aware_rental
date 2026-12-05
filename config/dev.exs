@@ -55,6 +55,9 @@ config :aware_rental, AwareRentalWeb.Endpoint,
 # Enable dev routes for dashboard and mailbox
 config :aware_rental, dev_routes: true
 
+# Seeds may insert example data only in dev and test
+config :aware_rental, :seed_examples, true
+
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
 

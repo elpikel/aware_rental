@@ -1,50 +1,250 @@
 # Architecture
 
-A fresh Phoenix app: no domain code yet. This doc grows as code arrives (`/document` reconciles it).
+How AwareRental is built, for someone about to change it. It describes what exists; plans live in the ADRs and `docs/user-stories.md`. Domain words are those of [CONTEXT.md](CONTEXT.md).
 
-## Stack
+## Overview
 
-- Elixir `~> 1.17`, Phoenix 1.8, Phoenix LiveView 1.2, served by Bandit
-- Ecto with PostgreSQL (`AwareRental.Repo`)
-- Tailwind CSS v4 and esbuild for assets; heroicons through the `<.icon>` component
-- Swoosh for email (`AwareRental.Mailer`), Req for HTTP requests
-- No background jobs, no authentication, no external API clients yet
+One Phoenix 1.8 application (`:aware_rental`), served by Bandit, with PostgreSQL through Ecto. Almost every screen is a LiveView. The interface is in Polish and its texts are written directly in the code.
+
+- Tenants use the public pages without an account: the search with a map, the Property page with its Inquiry form, and the Space Request form.
+- Owner Users sign in to the panel under `/panel`: occupancy and offers, Inquiries, Demand, missing rents, the Add a Property form and the data sources (file import and API key).
+- An Owner's own system sends Unit changes to a small JSON API under `/api/v1`.
+- There is no job queue and no server-side call to an external HTTP service. Email goes out through Swoosh; photos are stored on local disk; map tiles are fetched by the browser.
 
 ```mermaid
 flowchart LR
-  browser[Browser] --> endpoint[AwareRentalWeb.Endpoint]
-  endpoint --> router[AwareRentalWeb.Router]
-  router --> page[PageController :home]
-  repo[AwareRental.Repo] --> db[(PostgreSQL)]
+  browser(["Browser"])
+  ownersys(["Owner's system"])
+  team(["AwareRental team, shell"])
+
+  subgraph web["Entry points: AwareRentalWeb"]
+    public["Public LiveViews<br/>search, Property page, Space Request,<br/>for owners, sign-in, password"]
+    panel["Panel LiveViews and CSV exports<br/>/panel"]
+    api["Api.V1.UnitController<br/>POST /api/v1/units"]
+    seo["SitemapController, RobotsController"]
+    uploads["Plugs.Uploads<br/>GET /uploads"]
+    task["mix aware_rental.approve_owner"]
+  end
+
+  subgraph ctx["Contexts: AwareRental"]
+    Properties
+    Inquiries
+    SpaceRequests
+    Accounts
+    Imports
+    ApiKeys
+    Storage
+    Mailer
+  end
+
+  subgraph pg["PostgreSQL"]
+    t_prop[("properties, units,<br/>property_photos")]
+    t_inq[("inquiries,<br/>inquiry_messages")]
+    t_sr[("space_requests")]
+    t_acc[("owners, users,<br/>users_tokens, call_requests")]
+    t_imp[("imports")]
+    t_key[("api_keys")]
+  end
+
+  disk[/"Local disk: uploads_dir"/]
+  mail[/"Swoosh mail adapter"/]
+  tiles[/"OpenFreeMap tiles"/]
+
+  browser --> public
+  browser --> panel
+  browser --> uploads
+  browser -. MapLibre GL .-> tiles
+  ownersys --> api
+  team --> task
+
+  public --> Properties
+  public --> Inquiries
+  public --> SpaceRequests
+  public --> Accounts
+  panel --> Properties
+  panel --> Inquiries
+  panel --> SpaceRequests
+  panel --> Accounts
+  panel --> Imports
+  panel --> ApiKeys
+  api --> ApiKeys
+  api --> Imports
+  seo --> Properties
+  task --> Accounts
+
+  SpaceRequests --> Inquiries
+  Inquiries --> Properties
+  Inquiries --> Accounts
+  Imports --> Properties
+  Properties --> Storage
+
+  Properties --> t_prop
+  Inquiries --> t_inq
+  SpaceRequests --> t_sr
+  Accounts --> t_acc
+  Imports --> t_imp
+  ApiKeys --> t_key
+
+  Storage --> disk
+  uploads --> disk
+  Accounts --> Mailer
+  Inquiries --> Mailer
+  SpaceRequests --> Mailer
+  Mailer --> mail
 ```
 
-Nothing calls the Repo yet.
-
-## Layout
+### Layout
 
 | Path | Holds |
 |---|---|
-| `lib/aware_rental/` | Contexts and schemas (`AwareRental.*`); today only `Application`, `Repo`, `Mailer` |
-| `lib/aware_rental_web/` | Router, controllers, components and layouts (`AwareRentalWeb.*`) |
-| `priv/repo/migrations/` | Migrations (none yet); generate with `mix ecto.gen.migration` |
-| `assets/` | `app.css` and `app.js`, the only two bundles |
-| `test/` | Mirrors `lib/`; `test/support/` has `ConnCase` and `DataCase` |
-| `docs/adr/` | Architecture decision records |
+| `lib/aware_rental/` | Contexts (`AwareRental.*`), each with its schemas in a folder of the same name |
+| `lib/aware_rental_web/` | Router, endpoint, plugs, controllers, LiveViews (`live/`, panel pages in `live/panel/`), components |
+| `lib/mix/tasks/` | `mix aware_rental.approve_owner` |
+| `priv/repo/migrations/` | Migrations; generate with `mix ecto.gen.migration` |
+| `priv/repo/seeds.exs`, `priv/repo/seeds/` | Example data for dev and test only |
+| `assets/` | `js/app.js`, `js/hooks/`, `css/app.css`, `css/tokens.css`, `vendor/` |
+| `test/` | Mirrors `lib/`; fixtures in `test/support/fixtures/`; conventions in `.claude/project.md` |
+| `docs/` | ADRs (`adr/`), API docs for Owners' systems (`api/`), decision log, user stories |
+
+### Supervision tree
+
+`AwareRental.Application` starts, in order: `AwareRentalWeb.Telemetry`, `AwareRental.Repo`, `DNSCluster`, `Phoenix.PubSub` (`AwareRental.PubSub`), the `Task.Supervisor` `AwareRental.Imports.ReaderSupervisor` (`max_children: 4`), `AwareRentalWeb.Endpoint`.
+
+## Contexts
+
+The web layer calls contexts and never the Repo. Functions that act for a signed-in Owner User or an API key take an `%AwareRental.Accounts.Scope{user, owner}` as their first argument and query only that Owner's rows; an id that is unknown, malformed or another Owner's raises `Ecto.NoResultsError`, which the web layer answers as not found.
+
+| Context | Owns | Public entry points | Calls |
+|---|---|---|---|
+| `AwareRental.Properties` | `Property` (`properties`), `Unit` (`units`), `Photo` (`property_photos`); the search `Filter` (embedded); the `Rate` and `Month` Ecto types | Search: `list_properties/2`, `get_property!/1`, `record_view/1`, `list_sitemap_entries/1`. Owner's panel: `list_owner_properties/1`, `list_owner_offers/2`, `owner_summary/1`, `confirm_availability/3`, `set_completion_date/3`, `set_base_rent/3`. Drafts and publishing: `save_draft/2`, `update_property/3`, `publish_property/3`, `delete_draft/2`. Units: `create_unit/3`, `update_unit/3`, `delete_unit/2`, `import_units/3`. Photos: `add_photo/3`, `move_photo/3`, `delete_photo/2`. Matching: `best_matches_for/1` | `Storage` |
+| `AwareRental.Inquiries` | `Inquiry` (`inquiries`), `Message` (`inquiry_messages`) | Tenant: `prefilled_inquiry/2`, `create_inquiry/3`. Matching: `create_for_space_request/2`. Owner's panel: `list_owner_inquiries/2`, `get_owner_inquiry!/2`, `reply/3`, `propose_visit/2`, `set_status/3`, `owner_counts/1`, `list_owner_matched_requests/2` | `Properties`, `Accounts`, `Mailer` |
+| `AwareRental.SpaceRequests` | `SpaceRequest` (`space_requests`) | `from_filter/1`, `create_space_request/2`, `demand_summary/2` | `Inquiries`, `Mailer` |
+| `AwareRental.Accounts` | `User` (`users`), `UserToken` (`users_tokens`), `CallRequest` (`call_requests`); `OwnerRegistration` (embedded form); `Scope` (struct). It also inserts the `Owner` row at registration | Registration: `register_owner_user/1`, `create_call_request/1`. Approval: `approve_user/2`. Sign-in: `get_user_by_email_and_password/2`, session token functions. Password links: `request_password_reset/2`, `get_user_by_set_password_token/1`, `set_user_password/2`. `list_owner_user_emails/1` | `Mailer` |
+| `AwareRental.Imports` | `Import` (`imports`); `Columns` and `Row` (parsing) | `read_file/1`, `preview/3`, `apply/4` (file), `apply_units/2` (API), `list_imports/1` | `Properties`, `CSV`, `Xlsx` |
+| `AwareRental.ApiKeys` | `ApiKey` (`api_keys`) | `create_key/1`, `revoke_key/1`, `active_key/1`, `authenticate/1` | none |
+| `AwareRental.Storage` | Photo files on disk | `store/2`, `delete/1`, `url/1` | none |
+
+`AwareRental.Owners.Owner` (`owners`) is a schema with no context module of its own: a row holds the Owner's name, is created by `Accounts.register_owner_user/1` and is referenced by Properties, users, imports and API keys.
+
+Notes on behaviour that crosses contexts:
+
+- **Units and a Property's figures.** Every Unit write goes through `Properties` in a transaction that locks the Property and recalculates its `available_area_m2` and `smallest_unit_m2` from its available Units. The search reads those plain columns.
+- **Drafts.** A Property without `published_at` is a Draft: only `name` is required, and it is invisible to every public query. Publishing requires name, town, Voivodeship, status, total area and a map position; a database check constraint (`properties_published_complete`) enforces the same.
+- **Space Request matching.** `SpaceRequests.create_space_request/2` stores the request, emails a copy to the Tenant, then calls `Inquiries.create_for_space_request/2` once. That asks `Properties.best_matches_for/1` for one published Property per Owner (the smallest with enough area, in the request's Voivodeship or anywhere for a nationwide request) and inserts one Inquiry of kind `space_request` on each. A matching failure is logged and does not undo the stored request.
+- **Imports and the Units API share one planner.** `Imports` turns file rows or API units into a plan (Units to add, Units to change, row errors) against the Owner's Properties, matched by Property name and Unit label, and applies it through `Properties.import_units/3`. An applied plan is recorded as one `imports` row.
+- **Hidden company.** When a Tenant hides the company, `Inquiry.tenant_label/1` and `Inquiry.tenant_contact/1` give the Owner "Firma ukryta" and no name or email, in the list, the detail, the export and the notification email.
+
+Shared helper modules, with no tables: `Voivodeships` (the 16 Voivodeships), `MoveIn` (move-in options), `Validations` (changeset checks and Polish messages), `Measures` (Polish number, area and money formatting), `NumberInput` (decimal parsing with a comma), `CSV` (encode and decode), `Xlsx` (reads `.xlsx` with `:zip` and `:xmerl`, with size limits), `Sheet` (row, column and cell limits for both formats), `Mailer`, `EmailLayout` (the one HTML layout every email is rendered through, in HEEx so values are escaped; each email also keeps a plain-text body).
 
 ## Web
 
-One router, `lib/aware_rental_web/router.ex`:
+One router, `lib/aware_rental_web/router.ex`. `.claude/project.md` lists every route, its query parameters and the test conventions; this section gives the shape.
 
-- `/` through `:browser` (session, CSRF, root layout): `PageController.home`, the generated landing page.
-- `/dev/dashboard` and `/dev/mailbox`, dev only: LiveDashboard and the Swoosh mailbox preview.
-- `:api` pipeline (JSON) is defined; no routes use it.
+### Scopes
 
-## Supervision tree
+| Scope | Pipelines | Serves |
+|---|---|---|
+| `/sitemap.xml`, `/robots.txt` | none | `SitemapController`, `RobotsController`: generated on each request, with the host from the endpoint's URL |
+| `/` | `:browser` | `live_session :public`: `SearchLive` (`/` and `/magazyny/:voivodeship`), `PropertyLive` (`/nieruchomosci/:slug`, behind `:canonical_property_path`), `SpaceRequestLive` (`/zapotrzebowanie`), `ForOwnersLive` (`/dla-wlascicieli`), `UserLive.Login` (`/logowanie`), `UserLive.ForgotPassword` (`/haslo/nowe`), `UserLive.SetPassword` (`/haslo/:token`). Controller routes: `POST /logowanie`, `DELETE /wyloguj` (`UserSessionController`) |
+| `/panel` | `:browser`, `:require_authenticated_user`, `:noindex` | `live_session :owner_panel`: `Panel.OverviewLive` (`/panel`), `Panel.InquiriesLive` (`/zapytania`), `Panel.DemandLive` (`/popyt`), `Panel.RentsLive` (`/stawki`), `Panel.PropertyFormLive` (`/nieruchomosci/nowa`, `/nieruchomosci/:id/edytuj`), `Panel.DataSourcesLive` (`/zrodla-danych`). CSV controllers: `/oferty.csv`, `/zapytania.csv`, `/zrodla-danych/szablon.csv` |
+| `/api/v1` | `:api`, `:api_key` | `Api.V1.UnitController.create/2` (`POST /units`), documented for clients in [docs/api/units.md](docs/api/units.md) |
+| `/dev` | `:browser` | LiveDashboard and the Swoosh mailbox; compiled only where `:dev_routes` is set (dev) |
 
-`AwareRental.Application` starts, in order: Telemetry, Repo, DNSCluster, PubSub, Endpoint.
+`/uploads/*` is not a route: the endpoint plug `AwareRentalWeb.Plugs.Uploads` serves stored photos from `:uploads_dir` before the router runs.
+
+### Pipelines and plugs
+
+| Name | Does |
+|---|---|
+| `:browser` | HTML, session, live flash, root layout, CSRF protection, secure headers, and `fetch_current_scope_for_user`, which assigns `@current_scope` (a `%Scope{}` or `nil`) from the session token |
+| `:require_authenticated_user` | Plug from `AwareRentalWeb.UserAuth`: without a signed-in user, redirects to `/logowanie` and remembers the address of a GET |
+| `:noindex` | `Plugs.NoIndex`: `x-robots-tag: noindex` |
+| `:canonical_property_path` | `Plugs.CanonicalPropertyPath`: answers 301 to the current slug when a Property page is opened by a bare id or a stale slug |
+| `:api` | Accepts JSON, adds `noindex`, and `Plugs.RequireJsonBody` answers 415 to a POST, PUT or PATCH whose body is not `application/json` |
+| `:api_key` | `AwareRentalWeb.ApiAuth`: reads `Authorization: Bearer <key>`, resolves it through `ApiKeys.authenticate/1` and assigns an Owner-only `@current_scope` (`user: nil`); every failure is the same 401 |
+
+The endpoint caps JSON bodies at 2 MB and renders errors under `/api/` as JSON (`AwareRentalWeb.ErrorJSON`, shape `{"error": {"code", "message"}}`). Browser errors use the Polish 404 and 500 pages of `AwareRentalWeb.ErrorHTML`. An address that names nothing (such as an unknown Voivodeship) raises `AwareRentalWeb.NotFoundError`.
+
+### Authentication and access rules
+
+- **Public pages** need no account. `live_session :public` mounts `@current_scope` (`on_mount {UserAuth, :mount_current_scope}`) only so the header can show the panel link.
+- **Sign-in** is work email and password (ADR-0002). The `UserLive.Login` form posts to `UserSessionController.create/2`, which stores a session token in `users_tokens` and in the cookie session. A session token is valid for 14 days and is reissued after 7. A wrong password, an unknown email and an unapproved account get the same answer.
+- **Approval.** `ForOwnersLive` registers an Owner and an unapproved user and emails the team. `mix aware_rental.approve_owner EMAIL` sets `approved_at` and emails a set-password link. Only approved users can sign in, and the session lookup checks approval on every request.
+- **Password links** (`/haslo/:token`) come from approval and from `/haslo/nowe`. Only a hash of the token is stored; a link expires after `:password_link_validity_hours` (24) and setting a password deletes all of the user's tokens and disconnects their live sessions.
+- **Panel.** Every `/panel` route passes `:require_authenticated_user`, and `live_session :owner_panel` repeats the check on mount (`on_mount {UserAuth, :require_authenticated}`). Panel LiveViews and CSV controllers pass `@current_scope` to the contexts, which return only that Owner's Properties, Units, photos, Inquiries, imports and API key.
+- **API.** `/api/v1` requires a valid, unrevoked API key and acts only for that key's Owner. Only the SHA-256 hash of a key is stored; an Owner has at most one active key.
+- **Search engines.** Each public LiveView assigns an `%AwareRentalWeb.SEO{}` (title, description, canonical path, robots rule, social image, JSON-LD) with `SEO.put/2`; the root layout renders it through `Layouts.seo_tags/1`. The Property page's comes from `AwareRentalWeb.SEO.PropertyPage`. The panel, sign-in and password pages are `noindex`.
+
+## Background work
+
+There is no job queue and no scheduled work. Everything runs inside the request or the LiveView process that asked for it:
+
+- Emails are delivered inline. A failed delivery is logged and not retried; the action that triggered it still succeeds (the one exception: `approve_user/2` reports an undelivered link, and the Mix task asks to run it again).
+- A Space Request is matched to Properties once, in the call that stores it.
+- **The supervised import reader.** `Imports.read_file/1` reads an uploaded CSV or `.xlsx` file in a separate process started under `AwareRental.Imports.ReaderSupervisor`, because a spreadsheet can be crafted to exhaust memory. The reader is killed above a heap limit or after a time limit (`config :aware_rental, AwareRental.Imports`: `reader_max_heap_bytes` 256 MB, `reader_timeout_ms` 15 s), and the caller waits for its answer. At most four files are read at once; a fifth upload is told to try again.
+
+## Data
+
+PostgreSQL through `AwareRental.Repo`. No table prefixes, no views, no external or read-only tables.
+
+| Table | Owner | Holds |
+|---|---|---|
+| `owners` | schema `Owners.Owner`; written by `Accounts` | An Owner: its name |
+| `users` | `Accounts` | Owner Users: email, name, phone, password hash, `approved_at`, `owner_id` |
+| `users_tokens` | `Accounts` | Session tokens and hashed set-password tokens |
+| `call_requests` | `Accounts` | Call Requests from the For owners page |
+| `properties` | `Properties` | Properties and Drafts (`published_at` is null for a Draft); `voivodeship` and `status` are enum strings; `availability_confirmed_on`, `views_count` |
+| `units` | `Properties` | Units of a Property: label (unique within a Property when given), area, status, tenant name, lease end (a month), position |
+| `property_photos` | `Properties` | One row per stored photo: `storage_key`, content type, position |
+| `inquiries` | `Inquiries` | Inquiries: Property, kind, status, the Tenant's contact data, optional `space_request_id` (unique per Space Request and Property) |
+| `inquiry_messages` | `Inquiries` | The messages of an Inquiry: author (`tenant` or `owner`), the writing user, body |
+| `space_requests` | `SpaceRequests` | Space Requests: the space needed and the Tenant's contact data; `voivodeship` null means all of Poland |
+| `imports` | `Imports` | Import history: Owner, source (`file` or `api`), file name, counts of Units added and changed and rows with errors |
+| `api_keys` | `ApiKeys` | API Keys: Owner, token hash, shown prefix, `last_used_at`, `revoked_at` (one unrevoked key per Owner) |
+
+Voivodeships are code, not a table: `AwareRental.Voivodeships` lists the 16 and schemas use them as `Ecto.Enum` values (ADR-0001, `docs/MEMORY.md`).
+
+`mix ecto.setup` runs `priv/repo/seeds.exs`, which refuses to run unless `config :aware_rental, :seed_examples` is true (set only in `config/dev.exs` and `config/test.exs`).
+
+## External services
+
+No context defines a behaviour for an external service and the tests use no mocking library.
+
+| Service | Seam | Dev | Test | Production |
+|---|---|---|---|---|
+| Map tiles (OpenFreeMap) | None on the server. The LiveViews read `config :aware_rental, :map_style_url` and put it on the map element (`data-style-url`); the browser's MapLibre GL fetches the style and tiles. The root layout adds a `preconnect` to that origin on pages with a map | Real tiles | Nothing is fetched; tests assert the attribute | The same default URL unless changed |
+| Email | `AwareRental.Mailer` (Swoosh). Emails are built in `Accounts.UserNotifier`, `Accounts.TeamNotifier`, `Inquiries.Notifier` and `SpaceRequests.Notifier`; the sender is `:mail_from`, team emails go to `:team_email` | `Swoosh.Adapters.Local`, read at `/dev/mailbox` | `Swoosh.Adapters.Test` | No adapter is configured: `config/config.exs` leaves `Swoosh.Adapters.Local` in place and `config/prod.exs` turns Swoosh's local storage off. A real adapter has to be configured in `config/runtime.exs` before any email can be sent |
+| File storage | `AwareRental.Storage` (`store/2`, `delete/1`, `url/1`): local disk under `:uploads_dir`, keys like `properties/<property id>/<random>.jpg`. `Plugs.Uploads` serves them at `/uploads/` with `nosniff` and a one-year immutable cache | `priv/static/uploads` (git-ignored) | A temporary directory unique per run, removed after the suite | `UPLOADS_DIR`, or `priv/static/uploads` inside the release |
+
+Emails sent: a set-password link to an Owner User; a new registration and a Call Request to the team; for an Inquiry, a confirmation to the Tenant (copy to the Tenant Advisor), a notification to each approved Owner User of the Property's Owner, and each Owner reply to the Tenant (copy to the Tenant Advisor, reply-to the writing user); a copy of a Space Request to the Tenant.
+
+Req is a dependency and is set as Swoosh's API client in production, but no application code makes an HTTP request.
+
+## Frontend
+
+- **Bundles.** Only `assets/js/app.js` and `assets/css/app.css`. esbuild builds ES modules with code splitting; Tailwind CSS v4 is configured in `app.css` (no `tailwind.config.js`).
+- **Hooks** (`assets/js/hooks/`), registered in `app.js` next to the colocated hooks import:
+
+  | Hook | Used by | Events |
+  |---|---|---|
+  | `PropertyMap` | `SearchLive`, `PropertyLive` | Receives `properties_changed` and `property_selected`; pushes `select_property` |
+  | `LocationPicker` | `Panel.PropertyFormLive` | Receives `location_set`; pushes `location_picked` |
+  | `FilterBar` (`filter_bar.js`) | The Search's list header | Pins the header and shrinks it to a slim bar once the list is scrolled; handles `filters_changed` from the server by returning the list to the top. State is kept in the hook and re-applied after every patch |
+
+  Both map elements carry `phx-update="ignore"` and the style URL in `data-style-url`.
+- **MapLibre GL** is vendored (`assets/vendor/maplibre-gl.js`, with its CSS imported into `app.css`). It is about a megabyte, so `hooks/maplibre.js` loads it with a dynamic `import()` the first time a map hook mounts; esbuild puts it in its own chunk.
+- **Design tokens.** `assets/css/tokens.css` defines every colour and the font family as Tailwind theme variables (`bg-ink`, `text-brand-strong`, `var(--color-ink)`). The map hooks repeat a few of these colours as literals, because MapLibre paint properties need literal values; change them together.
+- **Components.** Hand-written Tailwind on the tokens; daisyUI is not used. `Layouts.app/1` wraps public pages and `Layouts.panel/1` wraps panel pages; shared pieces live in `FormComponents`, `PropertyComponents`, `DemandComponents`, `AccountComponents` and `CoreComponents` (flash, `<.icon>` for heroicons).
+- **Font.** Plus Jakarta Sans, self-hosted from `priv/static/fonts/`.
+
+## Decisions
+
+- [ADR-0001](docs/adr/0001-voivodeships-instead-of-regional-markets.md): Properties are located by Voivodeship, not by the specification's regional markets. Shapes `Voivodeships`, the search filter, Space Requests and Demand.
+- [ADR-0002](docs/adr/0002-owner-accounts-approved-by-hand.md): Owner accounts are approved by hand and sign in with a password. Shapes `Accounts`, `UserAuth` and the approval Mix task.
+- [docs/MEMORY.md](docs/MEMORY.md): the dated decision log, including the map and tile choice, Unit figure recalculation, the shared import planner and reader limits, the push-only Units API, Space Request matching and the hidden company.
 
 ## Where new code goes
 
-- Domain logic: a context module under `lib/aware_rental/`, with its schemas beside it; the web layer calls contexts, never the Repo.
-- Screens: LiveViews under `lib/aware_rental_web/live/`, routed in the `:browser` scope.
-- Tests: the path conventions in `.claude/project.md`.
+- Domain logic: a context module under `lib/aware_rental/`, with its schemas beside it. Owner-facing functions take a `%Scope{}`.
+- Screens: LiveViews under `lib/aware_rental_web/live/`, in the `live_session` that matches their access (`:public` or `:owner_panel`).
+- Tests: the path conventions and fixtures in `.claude/project.md`.
