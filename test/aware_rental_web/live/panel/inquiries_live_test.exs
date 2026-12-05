@@ -36,8 +36,8 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
              "panel-nav-inquiries",
              "panel-nav-demand",
              "panel-nav-offers",
-             "panel-nav-add-property",
-             "panel-nav-data-sources"
+             "panel-nav-data-sources",
+             "panel-nav-add-property"
            ]
 
     assert text(view, "#panel-nav-inquiries") == "Zapytania"
@@ -67,7 +67,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
     conn: conn
   } do
     owner = owner_fixture()
-    property = property_fixture(%{owner: owner, name: "Park Łódź"})
+    property = property_fixture(%{owner: owner, name: "Park Łódź", town: "Łódź"})
 
     message =
       inquiry_at(
@@ -94,13 +94,16 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
            }
 
     assert row(view, visit) == %{
-             title: "500#{@nbsp}m², w ciągu 6 miesięcy",
+             title: "500#{@nbsp}m², Łódź, w ciągu 6 miesięcy",
              subtitle: "Park Łódź · Prośba o wizytę · 02.12.2026",
              status: "Podjęte"
            }
 
-    assert has_element?(view, "#inquiries-#{message.id} [data-role='status'].border-dashed")
-    assert has_element?(view, "#inquiries-#{visit.id} [data-role='status'].bg-brand-soft")
+    assert attribute(view, "#inquiries-#{message.id} [data-role='status']", "data-status") ==
+             "new"
+
+    assert attribute(view, "#inquiries-#{visit.id} [data-role='status']", "data-status") ==
+             "taken_up"
   end
 
   test "the status pills tell qualified and visit apart from closed", %{conn: conn} do
@@ -113,15 +116,19 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
 
     assert text(view, "#inquiries-#{qualified.id} [data-role='status']") == "Zakwalifikowane"
-    assert has_element?(view, "#inquiries-#{qualified.id} [data-role='status'].bg-ink")
+
+    assert attribute(view, "#inquiries-#{qualified.id} [data-role='status']", "data-status") ==
+             "qualified"
+
     assert text(view, "#inquiries-#{visit.id} [data-role='status']") == "Wizyta"
-    assert has_element?(view, "#inquiries-#{visit.id} [data-role='status'].bg-ink")
+
+    assert attribute(view, "#inquiries-#{visit.id} [data-role='status']", "data-status") ==
+             "visit"
+
     assert text(view, "#inquiries-#{closed.id} [data-role='status']") == "Zamknięte"
 
-    assert has_element?(
-             view,
-             "#inquiries-#{closed.id} [data-role='status'].border-dashed.text-muted"
-           )
+    assert attribute(view, "#inquiries-#{closed.id} [data-role='status']", "data-status") ==
+             "closed"
   end
 
   test "without Inquiries the list says so, the count is zero and there is no detail", %{
@@ -679,10 +686,13 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
           "name" => "Anna Tajna",
           "company" => "Tajna Firma",
           "email" => "anna@tajna.pl",
+          "phone" => "+48 601 222 333",
           "show_company" => "false"
         }),
         panel_options()
       )
+
+    Oban.drain_queue(queue: :matching)
 
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
 
@@ -692,18 +702,98 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
              "Nieruchomość",
              "Potrzebna powierzchnia",
              "Termin wprowadzenia",
+             "Długość najmu",
              "Źródło",
              "Doradca w rozmowie"
            ]
 
     refute has_element?(view, "#inquiry-email")
+    refute has_element?(view, "#inquiry-phone")
     refute render(view) =~ "Tajna"
     refute render(view) =~ "anna@tajna.pl"
+    refute render(view) =~ "601 222 333"
+    refute render(view) =~ "601222333"
     drain_emails()
 
     view |> form("#reply-form", reply: %{body: "Dzień dobry"}) |> render_submit()
 
     assert [%{to: [{"", "anna@tajna.pl"}]}] = drain_emails()
+  end
+
+  test "a Space Request Inquiry shows the stored range, lease length, Property type and clear height, and the Tenant's phone in the contact row",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner, name: "Park Łódź", available_area_m2: 10_000})
+
+    matched_inquiry(%{
+      "area_min_m2" => "5000",
+      "area_max_m2" => "8000",
+      "move_in" => "within_6_months",
+      "lease_length" => "years_3_5",
+      "property_type" => "big_box",
+      "min_clear_height_m" => "10",
+      "name" => "Anna Nowak",
+      "company" => "Logistyka Sp. z o.o.",
+      "email" => "anna@firma.pl",
+      "phone" => "+48 600 100 200",
+      "advisor_email" => ""
+    })
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert detail_rows(view) == [
+             %{label: "Nieruchomość", value: "Park Łódź"},
+             %{label: "Potrzebna powierzchnia", value: "5#{@nbsp}000–8#{@nbsp}000#{@nbsp}m²"},
+             %{label: "Termin wprowadzenia", value: "W ciągu 6 miesięcy"},
+             %{label: "Długość najmu", value: "3–5 lat"},
+             %{label: "Typ obiektu", value: "Big box"},
+             %{label: "Wysokość składowania", value: "od 10#{@nbsp}m"},
+             %{label: "Źródło", value: "Zapotrzebowanie najemcy"},
+             %{label: "Kontakt", value: "Anna Nowak, anna@firma.pl +48 600 100 200"},
+             %{label: "Doradca w rozmowie", value: "Nie"}
+           ]
+
+    assert attribute(view, "#inquiry-phone", "href") == "tel:+48600100200"
+  end
+
+  test "a Space Request Inquiry with only the required fields shows its area, move-in and lease length and no empty rows",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner, name: "Park Łódź", available_area_m2: 10_000})
+
+    matched_inquiry(%{
+      "area_min_m2" => "5000",
+      "move_in" => "now",
+      "name" => "Anna Nowak",
+      "email" => "anna@firma.pl",
+      "phone" => "+48 600 100 200"
+    })
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert Enum.map(detail_rows(view), &{&1.label, &1.value}) |> Enum.take(5) == [
+             {"Nieruchomość", "Park Łódź"},
+             {"Potrzebna powierzchnia", "5#{@nbsp}000#{@nbsp}m²"},
+             {"Termin wprowadzenia", "Od zaraz"},
+             {"Długość najmu", "Do ustalenia"},
+             {"Źródło", "Zapotrzebowanie najemcy"}
+           ]
+
+    refute Enum.any?(detail_rows(view), &(&1.label in ["Typ obiektu", "Wysokość składowania"]))
+  end
+
+  test "a form Inquiry shows no Space Request rows and no phone", %{conn: conn} do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner}) |> inquiry_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    refute Enum.any?(
+             detail_rows(view),
+             &(&1.label in ["Długość najmu", "Typ obiektu", "Wysokość składowania"])
+           )
+
+    refute has_element?(view, "#inquiry-phone")
   end
 
   test "user text is shown as text, never as markup", %{conn: conn} do
@@ -724,6 +814,282 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
     refute has_element?(view, "#inquiry-tenant b")
   end
 
+  test "a message's text starts right under its meta line, without a blank line", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiry = inquiry_at(property, %{"message" => "Czy jest rampa?"}, ~U[2026-12-03 10:00:00Z])
+    [message] = messages_of(inquiry)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert view
+           |> element("#message-#{message.id} [data-role='body']")
+           |> render()
+           |> LazyHTML.from_fragment()
+           |> LazyHTML.text() == "Czy jest rampa?"
+  end
+
+  test "a Space Request Inquiry's title names its Voivodeship, or Cała Polska for a request for all of Poland",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property_fixture(%{
+      owner: owner,
+      voivodeship: :mazowieckie,
+      total_area_m2: 20_000,
+      available_area_m2: 20_000
+    })
+
+    regional =
+      matched_inquiry(%{
+        "voivodeship" => "mazowieckie",
+        "area_min_m2" => "2000",
+        "move_in" => "now"
+      })
+
+    nationwide =
+      matched_inquiry(%{
+        "voivodeship" => "",
+        "area_min_m2" => "12000",
+        "move_in" => "within_6_months"
+      })
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert text(view, "#inquiries-#{regional.id} [data-role='title']") ==
+             "2#{@nbsp}000#{@nbsp}m², mazowieckie, od zaraz"
+
+    assert text(view, "#inquiries-#{nationwide.id} [data-role='title']") ==
+             "12#{@nbsp}000#{@nbsp}m², Cała Polska, w ciągu 6 miesięcy"
+
+    view |> element("#inquiry-link-#{regional.id}") |> render_click()
+
+    assert text(view, "#inquiry-detail h2") == "2#{@nbsp}000#{@nbsp}m², mazowieckie, od zaraz"
+  end
+
+  test "a visit request's title names the Property's town and a form Inquiry's does not", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner, town: "Kraków"})
+
+    visit =
+      inquiry_at(
+        property,
+        %{"kind" => "visit_request", "area_needed_m2" => "7000", "move_in" => "now"},
+        ~U[2026-12-03 10:00:00Z]
+      )
+
+    message =
+      inquiry_at(
+        property,
+        %{"area_needed_m2" => "7000", "move_in" => "now"},
+        ~U[2026-12-02 10:00:00Z]
+      )
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert text(view, "#inquiries-#{visit.id} [data-role='title']") ==
+             "7#{@nbsp}000#{@nbsp}m², Kraków, od zaraz"
+
+    assert text(view, "#inquiry-detail h2") == "7#{@nbsp}000#{@nbsp}m², Kraków, od zaraz"
+
+    assert text(view, "#inquiries-#{message.id} [data-role='title']") ==
+             "7#{@nbsp}000#{@nbsp}m², od zaraz"
+  end
+
+  test "a Space Request Inquiry's needed area adds the office area and the ticked requirements, and its source reads Zapotrzebowanie najemcy",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property_fixture(%{
+      owner: owner,
+      name: "Park Łódź",
+      total_area_m2: 20_000,
+      available_area_m2: 20_000
+    })
+
+    inquiry =
+      matched_inquiry(%{
+        "voivodeship" => "",
+        "area_min_m2" => "2380",
+        "office_area_m2" => "173",
+        "food_grade" => "true",
+        "loading_docks" => "true",
+        "property_type" => "light_production"
+      })
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert attribute(view, "#inquiry-link-#{inquiry.id}", "aria-current") == "true"
+
+    assert %{
+             value:
+               "2#{@nbsp}380#{@nbsp}m² + 173#{@nbsp}m² biura, standard spożywczy, doki załadunkowe, lekka produkcja"
+           } =
+             Enum.find(detail_rows(view), &(&1.label == "Potrzebna powierzchnia"))
+
+    assert %{value: "Zapotrzebowanie najemcy"} =
+             Enum.find(detail_rows(view), &(&1.label == "Źródło"))
+
+    assert text(view, "#inquiries-#{inquiry.id} [data-role='subtitle']") =~
+             "Park Łódź · Zapotrzebowanie · "
+
+    assert texts(view, "#filters_zrodlo option[value='space_request']") == ["Zapotrzebowanie"]
+  end
+
+  test "a Space Request Inquiry without office area or requirements shows the area alone", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner, total_area_m2: 20_000, available_area_m2: 20_000})
+    matched_inquiry(%{"area_min_m2" => "5000", "office_area_m2" => "0"})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert %{value: "5#{@nbsp}000#{@nbsp}m²"} =
+             Enum.find(detail_rows(view), &(&1.label == "Potrzebna powierzchnia"))
+  end
+
+  test "the filters have labels for screen readers only and the count sits in the same card", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@path)
+
+    assert texts(view, "#inquiry-filters label.sr-only") == ["Status", "Nieruchomość", "Źródło"]
+    assert texts(view, "#inquiry-filters label:not(.sr-only)") == []
+    assert text(view, "#inquiry-filter-card #inquiries-count") == "Wyniki: 0"
+    assert has_element?(view, "#inquiry-filter-card #inquiry-filters")
+  end
+
+  test "the reply is sent with the first button and the visit proposal is the second", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner}) |> inquiry_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert ids(view, "#reply-form button") == ["send-reply", "propose-visit"]
+  end
+
+  test "the intro sits with the heading, before the export link", %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@path)
+
+    assert ids(view, "#owner-name, #inquiries-intro, #export-inquiries") ==
+             ["owner-name", "inquiries-intro", "export-inquiries"]
+  end
+
+  test "the list loads 50 Inquiries at a time, the count covers every match and the button loads the rest once",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 53)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             inquiries |> Enum.take(50) |> Enum.map(&"inquiries-#{&1.id}")
+
+    assert text(view, "#inquiries-count") == "Wyniki: 53"
+    assert text(view, "#load-more-inquiries-count") == "Pokazano 50 z 53"
+    assert text(view, "#load-more-inquiries") == "Pokaż kolejne 3"
+
+    view |> element("#load-more-inquiries") |> render_click()
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             Enum.map(inquiries, &"inquiries-#{&1.id}")
+
+    refute has_element?(view, "#load-more-inquiries")
+    refute has_element?(view, "#load-more-inquiries-count")
+  end
+
+  test "with fewer than a page left the button names how many remain", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries_in_order(property, 51)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert text(view, "#load-more-inquiries") == "Pokaż kolejne 1"
+    assert text(view, "#load-more-inquiries-count") == "Pokazano 50 z 51"
+  end
+
+  test "an Inquiry beyond the first page opens from the address while the list stays on its first page with no row highlighted",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+    oldest = List.last(inquiries)
+
+    {:ok, view, _html} =
+      conn |> log_in_user(user_fixture(%{owner: owner})) |> live("#{@path}?z=#{oldest.id}")
+
+    assert attribute(view, "#inquiry-detail", "aria-labelledby") ==
+             "inquiry-detail-heading-#{oldest.id}"
+
+    refute has_element?(view, "#inquiries-#{oldest.id}")
+    refute has_element?(view, "#inquiries a[aria-current='true']")
+    assert hd(ids(view, "#inquiries > li[id^='inquiries-']")) == "inquiries-#{hd(inquiries).id}"
+  end
+
+  test "choosing and answering a row from the second page updates that row in place and keeps the loaded rows",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+    oldest = List.last(inquiries)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    view |> element("#load-more-inquiries") |> render_click()
+    view |> element("#inquiry-link-#{oldest.id}") |> render_click()
+
+    assert attribute(view, "#inquiry-link-#{oldest.id}", "aria-current") == "true"
+    assert attribute(view, "#inquiry-link-#{hd(inquiries).id}", "aria-current") == nil
+
+    view |> form("#reply-form", reply: %{body: "Dzień dobry"}) |> render_submit()
+
+    assert text(view, "#inquiries-#{oldest.id} [data-role='status']") == "Podjęte"
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             Enum.map(inquiries, &"inquiries-#{&1.id}")
+  end
+
+  test "a status change that takes the shown row out of the status filter removes it from the list",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    [newer, older] = inquiries_in_order(property, 2)
+
+    {:ok, view, _html} =
+      conn |> log_in_user(user_fixture(%{owner: owner})) |> live("#{@path}?status=new")
+
+    view |> form("#inquiry-status-form", inquiry: %{status: "closed"}) |> render_change()
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") == ["inquiries-#{older.id}"]
+    assert text(view, "#inquiries-count") == "Wyniki: 1"
+
+    assert attribute(view, "#inquiry-detail", "aria-labelledby") ==
+             "inquiry-detail-heading-#{newer.id}"
+  end
+
+  test "changing a filter returns the list to its first page", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    view |> element("#load-more-inquiries") |> render_click()
+    change_filters(view, %{"status" => "new"})
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             inquiries |> Enum.take(50) |> Enum.map(&"inquiries-#{&1.id}")
+
+    assert text(view, "#load-more-inquiries-count") == "Pokazano 50 z 52"
+  end
+
   test "a visitor who is not signed in is sent to the sign-in page", %{conn: conn} do
     assert {:error, {:redirect, %{to: "/logowanie"}}} = live(conn, @path)
   end
@@ -735,6 +1101,23 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
     inquiry
     |> Ecto.Changeset.change(inserted_at: inserted_at)
     |> Repo.update!()
+  end
+
+  defp inquiries_in_order(property, count) do
+    for index <- 1..count do
+      inquiry_at(property, %{}, DateTime.add(~U[2026-12-01 10:00:00Z], -index, :minute))
+    end
+  end
+
+  defp matched_inquiry(space_request_attrs) do
+    {:ok, space_request} =
+      AwareRental.SpaceRequests.create_space_request(
+        AwareRental.SpaceRequestsFixtures.valid_space_request_attrs(space_request_attrs),
+        panel_options()
+      )
+
+    Oban.drain_queue(queue: :matching)
+    Repo.get_by!(Inquiry, space_request_id: space_request.id)
   end
 
   defp set_status(inquiry, status) do
@@ -754,8 +1137,13 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
   end
 
   defp drain_emails do
+    Oban.drain_queue(queue: :mailers)
+    received_emails()
+  end
+
+  defp received_emails do
     receive do
-      {:email, email} -> [email | drain_emails()]
+      {:email, email} -> [email | received_emails()]
     after
       0 -> []
     end
@@ -797,7 +1185,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
     |> Enum.map(fn message ->
       %{
         meta: message |> LazyHTML.query("[data-role='meta']") |> squished_text(),
-        body: message |> LazyHTML.query("[data-role='body']") |> LazyHTML.text() |> String.trim()
+        body: message |> LazyHTML.query("[data-role='body']") |> LazyHTML.text()
       }
     end)
   end

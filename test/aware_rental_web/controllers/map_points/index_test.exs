@@ -25,7 +25,6 @@ defmodule AwareRentalWeb.Controllers.MapPoints.IndexTest do
              "features" => [
                %{
                  "type" => "Feature",
-                 "id" => first.id,
                  "geometry" => %{"type" => "Point", "coordinates" => [17.03, 51.11]},
                  "properties" => %{
                    "id" => first.id,
@@ -35,7 +34,6 @@ defmodule AwareRentalWeb.Controllers.MapPoints.IndexTest do
                },
                %{
                  "type" => "Feature",
-                 "id" => second.id,
                  "geometry" => %{"type" => "Point", "coordinates" => [19.02, 50.26]},
                  "properties" => %{
                    "id" => second.id,
@@ -68,7 +66,7 @@ defmodule AwareRentalWeb.Controllers.MapPoints.IndexTest do
     assert conn |> response(200) |> Jason.decode!() |> feature_ids() == [first.id, second.id]
   end
 
-  test "the map points are cacheable for a minute, carry an entity tag and are not indexed",
+  test "the map points are cacheable for a minute, carry a weak entity tag so they can be compressed, and are not indexed",
        %{conn: conn} do
     property_fixture()
 
@@ -77,27 +75,26 @@ defmodule AwareRentalWeb.Controllers.MapPoints.IndexTest do
     digest = :sha256 |> :crypto.hash(body) |> Base.url_encode64(padding: false)
 
     assert get_resp_header(conn, "cache-control") == ["public, max-age=60"]
-    assert get_resp_header(conn, "etag") == [~s("#{digest}")]
+    assert get_resp_header(conn, "etag") == [~s(W/"#{digest}")]
     assert get_resp_header(conn, "x-robots-tag") == ["noindex"]
   end
 
-  test "asking again with the entity tag answers 304 with no body", %{conn: conn} do
+  test "asking again with the weak or the strong form of the entity tag, or with any tag, answers 304 with no body",
+       %{conn: conn} do
     property_fixture()
 
     [etag] = conn |> get(~p"/mapa/punkty.json") |> get_resp_header("etag")
+    "W/" <> strong_etag = etag
 
-    not_modified =
-      build_conn()
-      |> put_req_header("if-none-match", etag)
-      |> get(~p"/mapa/punkty.json")
+    for requested <- [etag, strong_etag, ~s("other", #{etag}), "*"] do
+      not_modified =
+        build_conn()
+        |> put_req_header("if-none-match", requested)
+        |> get(~p"/mapa/punkty.json")
 
-    assert response(not_modified, 304) == ""
-    assert get_resp_header(not_modified, "etag") == [etag]
-
-    weak =
-      build_conn() |> put_req_header("if-none-match", "W/" <> etag) |> get(~p"/mapa/punkty.json")
-
-    assert response(weak, 304) == ""
+      assert response(not_modified, 304) == ""
+      assert get_resp_header(not_modified, "etag") == [etag]
+    end
 
     stale =
       build_conn() |> put_req_header("if-none-match", ~s("other")) |> get(~p"/mapa/punkty.json")
@@ -116,5 +113,6 @@ defmodule AwareRentalWeb.Controllers.MapPoints.IndexTest do
     assert get_resp_header(conn, "set-cookie") == []
   end
 
-  defp feature_ids(collection), do: Enum.map(collection["features"], & &1["id"])
+  defp feature_ids(collection),
+    do: Enum.map(collection["features"], & &1["properties"]["id"])
 end

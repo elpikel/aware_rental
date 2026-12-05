@@ -58,6 +58,9 @@ config :aware_rental, dev_routes: true
 # Seeds may insert example data only in dev and test
 config :aware_rental, :seed_examples, true
 
+# The command the team's registration email shows for approving an Owner
+config :aware_rental, :approve_owner_command, "mix aware_rental.approve_owner"
+
 # Do not include metadata nor timestamps in development logs
 config :logger, :default_formatter, format: "[$level] $message\n"
 

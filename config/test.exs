@@ -34,6 +34,11 @@ config :aware_rental,
 # Seeds may insert example data only in dev and test
 config :aware_rental, :seed_examples, true
 
+config :aware_rental, :approve_owner_command, "mix aware_rental.approve_owner"
+
+# Jobs are only inserted; tests run them with Oban.Testing
+config :aware_rental, Oban, testing: :manual
+
 # In test we don't send emails
 config :aware_rental, AwareRental.Mailer, adapter: Swoosh.Adapters.Test
 

@@ -10,6 +10,7 @@ defmodule AwareRentalWeb.PropertyLive do
   alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.Properties
+  alias AwareRental.Properties.Distance
   alias AwareRental.Properties.Filter
   alias AwareRental.Properties.Property
   alias AwareRental.Storage
@@ -82,183 +83,246 @@ defmodule AwareRentalWeb.PropertyLive do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope} current={:search}>
       <div class="flex-1 bg-ground text-ink lg:min-h-0 lg:overflow-y-auto">
-        <section id="property-hero" class="bg-ink text-white">
-          <div class="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-8 lg:grid-cols-2 lg:py-10">
-            <div class="min-w-0">
-              <.link
-                navigate={@back_path}
-                id="back-to-map"
-                class={[
-                  "-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-nav-muted",
-                  "transition-colors duration-150 hover:bg-white/10 hover:text-white",
-                  "focus-visible:outline-2 focus-visible:outline-brand"
-                ]}
-              >
-                <.icon name="hero-arrow-left" class="size-4" /> Wróć do mapy
-              </.link>
+        <section id="property-hero" class="grid bg-ink text-white lg:grid-cols-2">
+          <div class="min-w-0 px-4 py-8 sm:px-8 lg:px-12 lg:py-14">
+            <.link
+              navigate={@back_path}
+              id="back-to-map"
+              class={[
+                "-ml-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-nav-muted",
+                "transition-colors duration-150 hover:bg-white/10 hover:text-white",
+                "focus-visible:outline-2 focus-visible:outline-brand"
+              ]}
+            >
+              <.icon name="hero-arrow-left" class="size-4" /> Wróć do mapy
+            </.link>
 
-              <div class="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-                <.status_pill status={@property.status} />
-                <span data-role="owner" class="text-sm text-nav-muted">
-                  Wystawia: <span class="font-semibold text-white">{@property.owner.name}</span>
-                </span>
-                <span
-                  :if={@property.availability_confirmed_on}
-                  data-role="availability-confirmed"
-                  class="inline-flex items-center gap-1 text-sm font-medium text-brand"
-                >
-                  <.icon name="hero-check-badge" class="size-4" />
-                  Dostępność potwierdzona {format_date(@property.availability_confirmed_on)}
-                </span>
-              </div>
-
-              <h1 data-role="name" class="mt-4 text-3xl font-extrabold leading-tight sm:text-4xl">
-                {@property.name}
-              </h1>
-              <p data-role="location" class="mt-2 text-nav-muted">
-                {@property.town} · {Voivodeships.name(@property.voivodeship)}
-              </p>
-              <p :if={@property.summary} data-role="summary" class="mt-4 max-w-prose">
-                {@property.summary}
-              </p>
-
-              <div class="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-                <.button_link id="contact-cta" href="#kontakt">
-                  Napisz do właściciela <.icon name="hero-arrow-down" class="size-4" />
-                </.button_link>
-                <.button_link
-                  :if={@property.photos != []}
-                  id="photos-cta"
-                  href="#zdjecia"
-                  variant={:inverse}
-                >
-                  <.icon name="hero-photo" class="size-5" /> Zobacz zdjęcia
-                </.button_link>
-              </div>
+            <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-nav-muted">
+              <.status_pill status={@property.status} />
+              <span data-role="owner">Wystawia: {@property.owner.name}</span>
+              <span :if={@property.availability_confirmed_on} data-role="availability-confirmed">
+                Dostępność potwierdzona {format_date(@property.availability_confirmed_on)}
+              </span>
             </div>
 
-            <%= if main_photo(@property) do %>
-              <button
-                type="button"
-                id="hero-photo"
-                phx-click={open_photo(0)}
-                aria-label={"Powiększ: #{photo_alt(@property, 0)}"}
-                class={[
-                  "block h-72 overflow-hidden rounded-xl ring-1 ring-white/10 sm:h-80 lg:h-auto lg:min-h-80",
-                  "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                ]}
+            <h1
+              data-role="name"
+              class="mt-5 text-4xl font-extrabold leading-none tracking-tight text-balance sm:text-5xl lg:text-[64px]"
+            >
+              {@property.name}
+            </h1>
+            <p data-role="location" class="mt-3 text-nav-muted">
+              {@property.town} · {Voivodeships.name(@property.voivodeship)}
+            </p>
+            <p
+              :if={@property.summary}
+              data-role="summary"
+              class="mt-5 max-w-[30em] text-lg leading-snug text-nav-muted sm:text-[19px]"
+            >
+              {@property.summary}
+            </p>
+
+            <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+              <.button_link id="contact-cta" href="#kontakt" class="min-h-14 px-7 text-base">
+                Napisz do właściciela <.icon name="hero-arrow-down" class="size-4" />
+              </.button_link>
+              <.button_link
+                :if={@gallery_photos != []}
+                id="photos-cta"
+                href="#zdjecia"
+                variant={:inverse}
+                class="min-h-14 px-7 text-base"
               >
-                <.main_photo_image
-                  id="hero-photo-image"
-                  property={@property}
-                  alt={photo_alt(@property, 0)}
-                  width="1200"
-                  height="900"
-                  fetchpriority="high"
-                  class="h-full w-full object-cover transition duration-300 hover:scale-[1.02]"
-                />
-              </button>
-            <% else %>
-              <div class="bg-hatched h-72 overflow-hidden rounded-xl ring-1 ring-white/10 sm:h-80 lg:h-auto lg:min-h-80">
-                <.location_map map_style_url={@map_style_url} />
-              </div>
-            <% end %>
+                <.icon name="hero-photo" class="size-5" /> Zobacz zdjęcia
+              </.button_link>
+              <.action_button
+                :if={@gallery_photos == [] and @property.photos != []}
+                id="photos-cta"
+                phx-click={open_photo(0)}
+                variant={:inverse}
+                class="min-h-14 px-7 text-base"
+              >
+                <.icon name="hero-photo" class="size-5" /> Zobacz zdjęcia
+              </.action_button>
+            </div>
           </div>
+
+          <%= if main_photo(@property) do %>
+            <button
+              type="button"
+              id="hero-photo"
+              phx-click={open_photo(0)}
+              aria-label={"Powiększ: #{photo_alt(@property, 0)}"}
+              class={[
+                "block h-72 w-full overflow-hidden sm:h-96 lg:h-full lg:min-h-[480px]",
+                "focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-brand"
+              ]}
+            >
+              <.main_photo_image
+                id="hero-photo-image"
+                property={@property}
+                alt={photo_alt(@property, 0)}
+                width="1200"
+                height="900"
+                fetchpriority="high"
+                class="h-full w-full object-cover transition duration-300 hover:scale-[1.02]"
+              />
+            </button>
+          <% else %>
+            <div class="bg-hatched h-72 overflow-hidden sm:h-96 lg:h-full lg:min-h-[480px]">
+              <.location_map map_style_url={@map_style_url} />
+            </div>
+          <% end %>
         </section>
 
         <section id="key-facts" aria-label="Najważniejsze dane" class="border-b border-line bg-white">
-          <dl class="mx-auto grid max-w-6xl grid-cols-2 gap-x-6 gap-y-5 px-4 py-6 sm:px-8 md:grid-cols-3 lg:grid-cols-6">
-            <div :for={fact <- @key_facts} id={"key-fact-#{fact.id}"} data-role="key-fact">
-              <dt class="text-xs font-semibold text-muted" data-role="label">{fact.label}</dt>
-              <dd class="mt-1 text-lg font-bold" data-role="value">{fact.value}</dd>
+          <dl class={[
+            "mx-auto grid max-w-[1376px] grid-cols-2 sm:px-4 md:grid-cols-3",
+            "lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none lg:grid-rows-[auto_auto]"
+          ]}>
+            <div
+              :for={fact <- @key_facts}
+              id={"key-fact-#{fact.id}"}
+              data-role="key-fact"
+              data-available-now={fact.available_now?}
+              class={[
+                "row-span-2 grid grid-rows-subgrid gap-y-1 px-4 py-6 sm:px-6 sm:py-7",
+                fact.available_now? && "bg-brand-soft"
+              ]}
+            >
+              <dt class="row-start-2 text-sm text-muted" data-role="caption">{fact.caption}</dt>
+              <dd
+                class={[
+                  "row-start-1 self-end font-extrabold leading-tight tracking-tight text-balance",
+                  if(fact.figure?, do: "text-2xl sm:text-[32px]", else: "text-xl sm:text-2xl")
+                ]}
+                data-role="value"
+              >
+                {fact.value}
+              </dd>
             </div>
           </dl>
         </section>
 
-        <div class="mx-auto flex max-w-6xl flex-col gap-6 px-4 py-8 sm:px-8">
-          <section
-            :if={@property.photos != []}
-            id="zdjecia"
-            aria-labelledby="photos-heading"
-            class="scroll-mt-6 rounded-xl bg-white p-6 shadow-sm ring-1 ring-line"
+        <div class="mx-auto flex max-w-[1376px] flex-col gap-12 px-4 py-10 sm:px-8 lg:gap-14 lg:py-14">
+          <div
+            :if={@property.headline || @property.description || @gallery_photos != []}
+            id="description-and-photos"
+            class="grid gap-8 lg:grid-cols-[2fr_3fr] lg:gap-12"
           >
-            <h2 id="photos-heading" class="text-lg font-bold">Zdjęcia</h2>
-            <ul id="gallery" class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <li
-                :for={{photo, index} <- Enum.with_index(@property.photos)}
-                class={[index == 0 && "col-span-2 row-span-2"]}
+            <section
+              :if={@property.headline || @property.description}
+              id="description"
+              class="min-w-0"
+            >
+              <h2 class="sr-only">Opis</h2>
+              <h2
+                :if={@property.headline}
+                id="description-headline"
+                class="max-w-[640px] text-[26px] font-extrabold leading-tight tracking-tight text-balance sm:text-[30px]"
               >
-                <button
-                  type="button"
-                  id={"gallery-photo-#{index}"}
-                  phx-click={open_photo(index)}
-                  aria-label={"Powiększ: #{photo_alt(@property, index)}"}
+                {@property.headline}
+              </h2>
+              <p
+                :if={@property.description}
+                class={["max-w-[640px] text-lg leading-relaxed", @property.headline && "mt-4"]}
+                data-role="description"
+              >
+                {@property.description}
+              </p>
+            </section>
+
+            <section
+              :if={@gallery_photos != []}
+              id="zdjecia"
+              aria-labelledby="photos-heading"
+              class={[
+                "min-w-0 scroll-mt-6",
+                !(@property.headline || @property.description) && "lg:col-start-2"
+              ]}
+            >
+              <h2 id="photos-heading" class="sr-only">Zdjęcia</h2>
+              <ul id="gallery" class="grid grid-cols-2 gap-3">
+                <li
+                  :for={{photo, index} <- @gallery_photos}
                   class={[
-                    "block h-full w-full overflow-hidden rounded-lg",
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    if(index == 1, do: "col-span-2 h-56 sm:h-80", else: "h-36 sm:h-[190px]")
                   ]}
                 >
-                  <img
-                    src={Storage.url(photo.storage_key)}
-                    alt={photo_alt(@property, index)}
-                    loading="lazy"
-                    width="800"
-                    height="600"
-                    class="aspect-[4/3] h-full w-full object-cover transition duration-300 hover:scale-[1.03]"
-                  />
-                </button>
-              </li>
-            </ul>
-          </section>
-
-          <section
-            :if={@property.description}
-            id="description"
-            class="rounded-xl bg-white p-6 shadow-sm ring-1 ring-line"
-          >
-            <h2 class="text-lg font-bold">Opis</h2>
-            <p class="mt-3 max-w-prose leading-relaxed" data-role="description">
-              {@property.description}
-            </p>
-          </section>
-
-          <div class="grid gap-6 md:grid-cols-2">
-            <section
-              :for={section <- @sections}
-              id={section.id}
-              class="rounded-xl bg-white p-6 shadow-sm ring-1 ring-line"
-            >
-              <h2 class="text-lg font-bold">{section.title}</h2>
-              <dl class="mt-3 divide-y divide-line">
-                <div
-                  :for={row <- section.rows}
-                  data-role="row"
-                  class="flex justify-between gap-4 py-2.5 text-sm"
-                >
-                  <dt class="text-muted" data-role="label">{row.label}</dt>
-                  <dd class="text-right font-semibold" data-role="value">{row.value}</dd>
-                </div>
-              </dl>
-              <p :if={section.note} class="mt-4 text-xs text-muted" data-role="note">
-                {section.note}
-              </p>
-              <div
-                :if={section.id == "location" and @property.photos != []}
-                class="bg-hatched mt-4 h-64 overflow-hidden rounded-xl ring-1 ring-line"
-              >
-                <.location_map map_style_url={@map_style_url} />
-              </div>
+                  <button
+                    type="button"
+                    id={"gallery-photo-#{index}"}
+                    phx-click={open_photo(index)}
+                    aria-label={"Powiększ: #{photo_alt(@property, index)}"}
+                    class={[
+                      "block h-full w-full overflow-hidden rounded-xl",
+                      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    ]}
+                  >
+                    <img
+                      src={Storage.url(photo.storage_key)}
+                      alt={photo_alt(@property, index)}
+                      loading="lazy"
+                      width="800"
+                      height="600"
+                      class="h-full w-full object-cover transition duration-300 hover:scale-[1.03]"
+                    />
+                  </button>
+                </li>
+              </ul>
             </section>
           </div>
 
           <section
-            id="kontakt"
-            aria-label="Kontakt z właścicielem"
-            class="grid scroll-mt-6 gap-8 rounded-xl bg-white p-6 shadow-sm ring-1 ring-line sm:p-8 lg:grid-cols-[2fr_3fr]"
+            id={@location.id}
+            aria-labelledby="location-heading"
+            class={[
+              "grid gap-8 rounded-xl bg-white p-6 shadow-sm ring-1 ring-line",
+              @property.photos != [] && "lg:grid-cols-[minmax(0,620px)_1fr] lg:gap-10"
+            ]}
           >
+            <div
+              :if={@property.photos != []}
+              class="bg-hatched aspect-[800/668] overflow-hidden rounded-xl ring-1 ring-line"
+            >
+              <.location_map map_style_url={@map_style_url} initial_view="country" />
+            </div>
+            <div class="min-w-0">
+              <h2 id="location-heading" class={section_heading_classes()}>
+                {@location.title}
+              </h2>
+              <.section_rows rows={@location.rows} two_columns={@property.photos == []} />
+            </div>
+          </section>
+
+          <div :if={@sections != []} class="grid gap-x-12 gap-y-10 md:grid-cols-3">
+            <section :for={section <- @sections} id={section.id} class="min-w-0">
+              <h2 class={section_heading_classes()}>{section.title}</h2>
+              <.section_rows rows={section.rows} />
+              <p :if={section.note} class="mt-4 text-sm text-muted" data-role="note">
+                {section.note}
+              </p>
+            </section>
+          </div>
+        </div>
+
+        <section
+          id="kontakt"
+          aria-labelledby="contact-heading"
+          class="scroll-mt-6 border-t border-line bg-white py-10 sm:py-14"
+        >
+          <div class="mx-auto grid max-w-[1376px] gap-8 px-4 sm:px-8 lg:grid-cols-[minmax(0,480px)_1fr] lg:gap-12">
             <div>
-              <h2 class="text-2xl font-extrabold leading-tight">Odpowiedź z pierwszej ręki</h2>
-              <p data-role="contact-intro" class="mt-3 max-w-prose leading-relaxed text-muted">
+              <h2
+                id="contact-heading"
+                class="text-3xl font-extrabold leading-tight tracking-tight sm:text-[34px]"
+              >
+                Odpowiedź z pierwszej ręki
+              </h2>
+              <p
+                data-role="contact-intro"
+                class="mt-4 text-base leading-relaxed text-muted sm:text-[17px]"
+              >
                 Wiadomość trafia prosto do działu najmu {@property.owner.name}, czyli do osób, które znają aktualną dostępność i warunki. Pracujesz z doradcą? Dodaj go do rozmowy.
               </p>
             </div>
@@ -267,30 +331,19 @@ defmodule AwareRentalWeb.PropertyLive do
               :if={@sent_inquiry}
               id="inquiry-sent"
               role="status"
-              class="flex flex-col items-start gap-3 rounded-xl bg-brand-soft p-6 ring-1 ring-brand/40"
+              class="flex flex-col items-start gap-3 rounded-xl bg-brand-tint p-7 ring-1 ring-brand-tint-border"
             >
-              <span class="inline-flex size-10 items-center justify-center rounded-full bg-brand text-ink">
-                <.icon name="hero-check" class="size-5" />
-              </span>
-              <h3 class="text-lg font-bold">{sent_heading(@sent_inquiry)}</h3>
+              <h3 class="text-[22px] font-extrabold tracking-tight">
+                {sent_heading(@sent_inquiry)}
+              </h3>
               <p data-role="sent-message">
                 {sent_message(@sent_inquiry, @property.owner.name)}
               </p>
               <div class="mt-2 flex flex-wrap items-center gap-3">
-                <.button_link
-                  id="sent-back-to-map"
-                  navigate={@back_path}
-                  variant={:dark}
-                  size={:small}
-                >
+                <.button_link id="sent-back-to-map" navigate={@back_path} variant={:dark}>
                   <.icon name="hero-arrow-left" class="size-4" /> Wróć do mapy
                 </.button_link>
-                <.action_button
-                  id="send-another"
-                  phx-click="send_another"
-                  variant={:secondary}
-                  size={:small}
-                >
+                <.action_button id="send-another" phx-click="send_another" variant={:secondary}>
                   Wyślij kolejne zapytanie
                 </.action_button>
               </div>
@@ -302,7 +355,7 @@ defmodule AwareRentalWeb.PropertyLive do
               id="inquiry-form"
               phx-change="validate"
               phx-submit="send"
-              class="grid grid-cols-1 gap-4 sm:grid-cols-2"
+              class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
             >
               <.text_field
                 field={@form[:name]}
@@ -322,7 +375,6 @@ defmodule AwareRentalWeb.PropertyLive do
                 label="E-mail służbowy"
                 autocomplete="email"
                 maxlength={Inquiry.max_length(:email)}
-                class="sm:col-span-2"
               />
               <.text_field
                 field={@form[:area_needed_m2]}
@@ -341,21 +393,21 @@ defmodule AwareRentalWeb.PropertyLive do
                 type="email"
                 label="E-mail doradcy (opcjonalnie)"
                 maxlength={Inquiry.max_length(:advisor_email)}
-                class="sm:col-span-2"
               />
               <.textarea_field
                 field={@form[:message]}
                 label="Wiadomość (opcjonalnie)"
-                rows="4"
+                rows="3"
                 maxlength={Inquiry.max_length(:message)}
-                class="sm:col-span-2"
+                class="sm:col-span-2 lg:col-span-3"
               />
-              <div class="mt-2 flex flex-col gap-3 sm:col-span-2 sm:flex-row">
+              <div class="mt-2 flex flex-col gap-3 sm:col-span-2 sm:flex-row sm:flex-wrap lg:col-span-3">
                 <.submit_button
                   id="send-inquiry"
                   name="inquiry[kind]"
                   value="message"
                   phx-disable-with="Wysyłanie…"
+                  class="min-h-[52px] whitespace-nowrap"
                 >
                   Wyślij zapytanie do właściciela
                 </.submit_button>
@@ -365,13 +417,14 @@ defmodule AwareRentalWeb.PropertyLive do
                   value="visit_request"
                   variant={:secondary}
                   phx-disable-with="Wysyłanie…"
+                  class="min-h-[52px] whitespace-nowrap"
                 >
                   <.icon name="hero-calendar-days" class="size-5" /> Umów wizytę na miejscu
                 </.submit_button>
               </div>
             </.form>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
       <div
@@ -439,6 +492,7 @@ defmodule AwareRentalWeb.PropertyLive do
   end
 
   attr :map_style_url, :string, required: true
+  attr :initial_view, :string, default: nil
 
   defp location_map(assigns) do
     ~H"""
@@ -447,11 +501,38 @@ defmodule AwareRentalWeb.PropertyLive do
       phx-hook="PropertyMap"
       phx-update="ignore"
       data-style-url={@map_style_url}
+      data-initial-view={@initial_view}
       class="h-full w-full"
     >
     </div>
     """
   end
+
+  attr :rows, :list, required: true
+  attr :two_columns, :boolean, default: false
+
+  defp section_rows(assigns) do
+    ~H"""
+    <dl class={[
+      "mt-4",
+      if(@two_columns, do: "lg:columns-2 lg:gap-x-12", else: "divide-y divide-line")
+    ]}>
+      <div
+        :for={row <- @rows}
+        data-role="row"
+        class={[
+          "flex justify-between gap-4 py-3 text-[15px]",
+          @two_columns && "break-inside-avoid border-b border-line"
+        ]}
+      >
+        <dt class="text-muted" data-role="label">{row.label}</dt>
+        <dd class="text-right font-bold" data-role="value">{row.value}</dd>
+      </div>
+    </dl>
+    """
+  end
+
+  defp section_heading_classes, do: "text-2xl font-extrabold tracking-tight"
 
   defp open_photo(index) do
     JS.push_focus()
@@ -514,6 +595,8 @@ defmodule AwareRentalWeb.PropertyLive do
     |> assign(:viewer_index, nil)
     |> assign(:back_path, back_to_map_path(search, property))
     |> assign(:key_facts, key_facts(property))
+    |> assign(:gallery_photos, gallery_photos(property))
+    |> assign(:location, location_section(property))
     |> assign(:sections, sections(property))
     |> assign(:prefilled_inquiry, Inquiries.prefilled_inquiry(property, search))
     |> show_empty_inquiry_form()
@@ -565,64 +648,105 @@ defmodule AwareRentalWeb.PropertyLive do
 
   defp key_facts(%Property{} = property) do
     [
+      key_fact("total-area", format_area(property.total_area_m2), total_area_caption(property)),
       %{
-        id: "total-area",
-        label: "Powierzchnia całkowita",
-        value: format_area(property.total_area_m2)
+        key_fact(
+          "available-area",
+          format_area(property.available_area_m2),
+          available_caption(property)
+        )
+        | available_now?: property.status == :available
       },
-      %{id: "available-area", label: "Dostępna powierzchnia", value: available_area(property)},
-      %{
-        id: "base-rent",
-        label: "Czynsz bazowy za m² miesięcznie",
-        value: base_rent_fact(property.base_rent_eur_m2)
-      },
-      %{
-        id: "smallest-unit",
-        label: "Najmniejszy moduł",
-        value: smallest_unit_fact(property.smallest_unit_m2)
-      },
-      %{
-        id: "clear-height",
-        label: "Wysokość składowania",
-        value: metres(property.clear_height_m)
-      },
-      %{
-        id: "property-type",
-        label: "Typ obiektu",
-        value: property_type(property.property_type)
-      }
+      key_fact(
+        "base-rent",
+        base_rent_fact(property.base_rent_eur_m2),
+        "Czynsz bazowy za m² miesięcznie"
+      ),
+      key_fact(
+        "smallest-unit",
+        smallest_unit_fact(property.smallest_unit_m2),
+        "Najmniejszy moduł"
+      ),
+      key_fact("clear-height", metres(property.clear_height_m), clear_height_caption(property)),
+      sixth_key_fact(property)
     ]
     |> Enum.reject(&is_nil(&1.value))
+    |> Enum.map(&Map.put(&1, :figure?, String.match?(&1.value, ~r/\d/)))
+  end
+
+  defp key_fact(id, value, caption),
+    do: %{id: id, value: value, caption: caption, available_now?: false}
+
+  defp sixth_key_fact(%Property{distances: [%Distance{} = first | _distances]}),
+    do: key_fact("distance", first.distance, first.place)
+
+  defp sixth_key_fact(%Property{property_type: property_type}),
+    do: key_fact("property-type", property_type(property_type), "Typ obiektu")
+
+  defp total_area_caption(%Property{buildings: [_first, _second | _more] = buildings}),
+    do: "Łącznie w #{length(buildings)} budynkach"
+
+  defp total_area_caption(%Property{}), do: "Powierzchnia całkowita"
+
+  defp available_caption(%Property{status: status, office_area_m2: office_area_m2}) do
+    status
+    |> available_area_name()
+    |> with_offices(office_area_m2)
+  end
+
+  defp available_area_name(:available), do: "Magazyn od zaraz"
+  defp available_area_name(_status), do: "Dostępna powierzchnia"
+
+  defp with_offices(caption, nil), do: caption
+
+  defp with_offices(caption, office_area_m2),
+    do: "#{caption}, plus #{format_area(office_area_m2)} biura"
+
+  defp clear_height_caption(%Property{floor_load_t_m2: nil}), do: "Wysokość składowania"
+
+  defp clear_height_caption(%Property{floor_load_t_m2: floor_load_t_m2}),
+    do: "Wysokość składowania, posadzka #{floor_load(floor_load_t_m2)}"
+
+  defp gallery_photos(%Property{photos: photos}) do
+    photos
+    |> Enum.with_index()
+    |> Enum.drop(1)
+  end
+
+  defp location_section(%Property{} = property) do
+    rows =
+      [
+        row("Adres", property.address)
+        | Enum.map(property.distances, &row(&1.place, &1.distance))
+      ] ++
+        [
+          row("Miejscowość", property.town),
+          row("Województwo", Voivodeships.name(property.voivodeship))
+        ]
+
+    %{id: "location", title: "Gdzie to jest", rows: Enum.reject(rows, &is_nil(&1.value))}
   end
 
   defp sections(%Property{} = property) do
     [
       %{
-        id: "location",
-        title: "Gdzie to jest",
-        rows: [
-          row("Adres", property.address),
-          row("Miejscowość", property.town),
-          row("Województwo", Voivodeships.name(property.voivodeship))
-        ],
-        note: nil
-      },
-      %{
         id: "areas",
         title: "Powierzchnia",
-        rows: [
-          row("Całkowita", format_area(property.total_area_m2)),
-          row("Dostępna", square_metres(property.available_area_m2)),
-          row("Biura", square_metres(property.office_area_m2)),
-          row("Najmniejszy moduł", square_metres(property.smallest_unit_m2)),
-          row("Termin oddania", completion_date(property))
-        ],
+        rows:
+          [
+            row("Całkowita", format_area(property.total_area_m2)),
+            row(available_row_label(property.status), square_metres(property.available_area_m2)),
+            row("Biuro w komplecie", square_metres(property.office_area_m2)),
+            row("Najmniejszy moduł", square_metres(property.smallest_unit_m2))
+            | Enum.map(property.buildings, &row(&1.name, format_area(&1.area_m2)))
+          ] ++ [row("Termin oddania", completion_date(property))],
         note: nil
       },
       %{
         id: "technical",
         title: "Dane techniczne",
         rows: [
+          row("Typ obiektu", property_type(property.property_type)),
           row("Wysokość składowania", metres(property.clear_height_m)),
           row("Siatka słupów", property.column_grid),
           row("Nośność posadzki", floor_load(property.floor_load_t_m2)),
@@ -642,7 +766,9 @@ defmodule AwareRentalWeb.PropertyLive do
         rows: [
           row("Czynsz bazowy", base_rent_rate(property.base_rent_eur_m2)),
           row("Opłata eksploatacyjna", service_charge(property.service_charge_pln_m2)),
-          row("Najkrótsza umowa", min_lease(property.min_lease))
+          row("Najkrótsza umowa", min_lease(property.min_lease)),
+          row("Biura", property.office_fit_out),
+          row("Przeznaczenie", property.intended_use)
         ],
         note: lease_note(property)
       }
@@ -651,15 +777,10 @@ defmodule AwareRentalWeb.PropertyLive do
     |> Enum.reject(&(&1.rows == []))
   end
 
+  defp available_row_label(:available), do: "Magazyn dostępny od zaraz"
+  defp available_row_label(_status), do: "Dostępna"
+
   defp row(label, value), do: %{label: label, value: value}
-
-  defp available_area(%Property{available_area_m2: nil}), do: format_area(nil)
-
-  defp available_area(%Property{available_area_m2: available, office_area_m2: nil}),
-    do: format_area(available)
-
-  defp available_area(%Property{available_area_m2: available, office_area_m2: office}),
-    do: "#{format_area(available)}, plus #{format_area(office)} biura"
 
   defp base_rent_fact(nil), do: "Na zapytanie"
   defp base_rent_fact(rent), do: Measures.with_unit(Measures.money(rent), "€")

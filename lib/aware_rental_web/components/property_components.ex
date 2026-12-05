@@ -75,7 +75,8 @@ defmodule AwareRentalWeb.PropertyComponents do
       url: points_path(filter),
       points: nil,
       bbox: bbox(bounding_box),
-      selected: map_point_or_nil(view.selected)
+      selected: map_point_or_nil(view.selected),
+      refit: view.refit
     })
   end
 

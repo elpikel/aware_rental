@@ -137,6 +137,27 @@ defmodule AwareRentalWeb.Controllers.Panel.OffersExport.ShowTest do
     assert response(conn, 200) == "\uFEFF" <> @header
   end
 
+  test "the export holds every offer, beyond the panel's first page of 50", %{conn: conn} do
+    owner = owner_fixture()
+
+    names =
+      for index <- 1..52 do
+        name = "Park #{String.pad_leading(Integer.to_string(index), 3, "0")}"
+        property_fixture(%{owner: owner, name: name})
+        name
+      end
+
+    rows =
+      conn
+      |> log_in_user(user_fixture(%{owner: owner}))
+      |> get(~p"/panel/oferty.csv")
+      |> response(200)
+      |> String.split("\r\n", trim: true)
+      |> tl()
+
+    assert Enum.map(rows, &(&1 |> String.split(",") |> hd())) == names
+  end
+
   test "a visitor who is not signed in is sent to the sign-in page", %{conn: conn} do
     property_fixture()
 

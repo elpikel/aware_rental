@@ -234,4 +234,16 @@ defmodule AwareRental.Properties.FilterTest do
     refute Filter.only_voivodeship?(%Filter{voivodeship: :slaskie, sort: :rent})
     refute Filter.only_voivodeship?(%Filter{voivodeship: :slaskie, heating: true})
   end
+
+  test "two filters have the same matches when they differ in the sort order only" do
+    assert Filter.same_matches?(%Filter{voivodeship: :slaskie}, %Filter{voivodeship: :slaskie})
+
+    assert Filter.same_matches?(
+             %Filter{voivodeship: :slaskie, sort: :match},
+             %Filter{voivodeship: :slaskie, sort: :rent}
+           )
+
+    refute Filter.same_matches?(%Filter{voivodeship: :slaskie}, %Filter{})
+    refute Filter.same_matches?(%Filter{heating: true, sort: :area}, %Filter{sort: :area})
+  end
 end

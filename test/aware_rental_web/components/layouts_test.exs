@@ -131,6 +131,50 @@ defmodule AwareRentalWeb.LayoutsTest do
              0
   end
 
+  test "the Owner menu lists the overview, Inquiries, Demand, all offers, data sources and Add a Property, in that order" do
+    header = render_panel_header(:overview)
+
+    menu_links = LazyHTML.query(header, "#panel-menu-links a")
+
+    assert LazyHTML.attribute(menu_links, "id") == [
+             "panel-nav-overview",
+             "panel-nav-inquiries",
+             "panel-nav-demand",
+             "panel-nav-offers",
+             "panel-nav-data-sources",
+             "panel-nav-add-property"
+           ]
+
+    assert Enum.map(menu_links, &squished_text/1) == [
+             "Powierzchnia i najemcy",
+             "Zapytania",
+             "Popyt",
+             "Wszystkie oferty",
+             "Źródła danych",
+             "Dodaj nieruchomość"
+           ]
+  end
+
+  test "in the panel header the account links come after the whole Owner menu" do
+    header = render_panel_header(:overview)
+
+    assert header |> LazyHTML.query("#main-nav > ul") |> LazyHTML.attribute("id") ==
+             ["panel-menu-links", "panel-account-links"]
+
+    assert header |> LazyHTML.query("#main-nav a") |> LazyHTML.attribute("id") |> Enum.take(-2) ==
+             ["tenant-view-link", "logout-link"]
+  end
+
+  test "in the public header the account links come after the whole menu" do
+    header = render_app_header(nil)
+
+    assert header |> LazyHTML.query("#main-nav > ul") |> LazyHTML.attribute("id") ==
+             ["main-menu-links", "account-links"]
+
+    assert header |> LazyHTML.query("#main-nav a") |> LazyHTML.attribute("id") |> List.last() ==
+             "owner-login-link"
+  end
+
   test "the panel header has the same logo and collapsible Menu button as the public header" do
     header = render_panel_header(:overview)
 
@@ -142,7 +186,7 @@ defmodule AwareRentalWeb.LayoutsTest do
     assert LazyHTML.attribute(toggle, "aria-expanded") == ["false"]
 
     [nav_classes] = header |> LazyHTML.query("nav#main-nav") |> LazyHTML.attribute("class")
-    assert ["hidden", "md:flex"] -- String.split(nav_classes) == []
+    assert ["hidden", "xl:flex"] -- String.split(nav_classes) == []
 
     for classes <- header |> LazyHTML.query("#main-nav a") |> LazyHTML.attribute("class") do
       assert "min-h-11" in String.split(classes)
@@ -207,14 +251,14 @@ defmodule AwareRentalWeb.LayoutsTest do
            ]
   end
 
-  test "the Menu button is shown only below md and the main menu is collapsed below md and inline from md up" do
+  test "the Menu button is shown only below xl and the main menu is collapsed below xl and inline from xl up" do
     header = render_app_header(nil)
 
     [toggle_classes] = header |> LazyHTML.query("#nav-toggle") |> LazyHTML.attribute("class")
     [nav_classes] = header |> LazyHTML.query("nav#main-nav") |> LazyHTML.attribute("class")
 
-    assert "md:hidden" in String.split(toggle_classes)
-    assert ["hidden", "md:flex"] -- String.split(nav_classes) == []
+    assert "xl:hidden" in String.split(toggle_classes)
+    assert ["hidden", "xl:flex"] -- String.split(nav_classes) == []
   end
 
   test "menu links are touch targets at least 44 pixels high" do
@@ -222,6 +266,15 @@ defmodule AwareRentalWeb.LayoutsTest do
 
     for classes <- header |> LazyHTML.query("#main-nav a") |> LazyHTML.attribute("class") do
       assert "min-h-11" in String.split(classes)
+    end
+  end
+
+  test "header links keep their label on one line" do
+    for classes <-
+          render_panel_header(:overview)
+          |> LazyHTML.query("#main-nav a")
+          |> LazyHTML.attribute("class") do
+      assert "whitespace-nowrap" in String.split(classes)
     end
   end
 

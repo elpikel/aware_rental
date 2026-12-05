@@ -1,7 +1,8 @@
 defmodule AwareRentalWeb.MapPointsController do
   @moduledoc """
   Every Property matching the Search filters as GeoJSON points, fetched by the
-  Search map. Cacheable for a minute and answered with 304 when unchanged.
+  Search map. Cacheable for a minute and answered with 304 when unchanged. The entity tag
+  is weak because Bandit compresses no response that carries a strong one.
   """
   use AwareRentalWeb, :controller
 
@@ -25,7 +26,9 @@ defmodule AwareRentalWeb.MapPointsController do
   end
 
   defp send_points(conn, %{body: body, etag: etag}) do
-    if etag in requested_entity_tags(conn) do
+    requested = requested_entity_tags(conn)
+
+    if "*" in requested or opaque_tag(etag) in requested do
       send_resp(conn, 304, "")
     else
       conn
@@ -41,7 +44,6 @@ defmodule AwareRentalWeb.MapPointsController do
   defp feature(point) do
     %{
       type: "Feature",
-      id: point.id,
       geometry: %{type: "Point", coordinates: [point.longitude, point.latitude]},
       properties: %{id: point.id, name: point.name, status: point.status}
     }
@@ -49,13 +51,15 @@ defmodule AwareRentalWeb.MapPointsController do
 
   defp entity_tag(body) do
     digest = :sha256 |> :crypto.hash(body) |> Base.url_encode64(padding: false)
-    ~s("#{digest}")
+    ~s(W/"#{digest}")
   end
 
   defp requested_entity_tags(conn) do
     conn
     |> get_req_header("if-none-match")
     |> Enum.flat_map(&String.split(&1, ","))
-    |> Enum.map(&(&1 |> String.trim() |> String.replace_prefix("W/", "")))
+    |> Enum.map(&(&1 |> String.trim() |> opaque_tag()))
   end
+
+  defp opaque_tag(entity_tag), do: String.replace_prefix(entity_tag, "W/", "")
 end

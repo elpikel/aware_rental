@@ -2,6 +2,8 @@
 // far enough for the header to be pinned, it shows as one slim bar whose filter card the visitor can
 // open in place. The list scrolls in #list-scroll from lg up and with the page below lg, so both count;
 // without #list-scroll only the page scrolls. Escape closes the card opened from the slim bar.
+// reveal_row centres a row the server jumped the list to, so the pinned slim bar never covers it;
+// focus_element hands focus to the first row when the focused Pokaż wcześniejsze button disappears.
 // LiveView patches drop what is set here, so apply() runs after every patch; app.css does the layout.
 const TOGGLE_SELECTOR = "#toggle-filters"
 const MIN_SCROLLED_DEPTH = 8
@@ -41,10 +43,13 @@ export const FilterBar = {
       if (this.openedWhileScrolled()) this.openAtTop = true
       this.scrollListToTop()
     })
-    this.handleEvent("list_reset", ({reveal_first}) => {
-      if (reveal_first) this.scrollListToTop()
-      else if (this.scroller) this.scroller.scrollTop = 0
+    this.handleEvent("list_reset", () => {
+      if (this.scroller) this.scroller.scrollTop = 0
     })
+    this.handleEvent("reveal_row", ({id}) => {
+      document.getElementById(id)?.scrollIntoView({block: "center", behavior: "instant"})
+    })
+    this.handleEvent("focus_element", ({id}) => document.getElementById(id)?.focus())
 
     this.apply()
     this.followScroll()

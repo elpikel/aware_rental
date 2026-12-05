@@ -22,6 +22,7 @@ defmodule AwareRentalWeb.Endpoint do
     websocket: [connect_info: [session: @session_options], max_frame_size: 1_000_000],
     longpoll: [connect_info: [session: @session_options]]
 
+  plug AwareRentalWeb.Plugs.HealthCheck
   plug AwareRentalWeb.Plugs.Uploads
 
   # Serve at "/" the static files from "priv/static" directory.

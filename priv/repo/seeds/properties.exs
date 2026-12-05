@@ -10,6 +10,12 @@
     available_area_m2: 2380,
     status: :available,
     summary: "1,5 km od A2, węzeł Pruszków",
+    distances: [
+      %{place: "Autostrada A2, węzeł Pruszków", distance: "1,5 km"},
+      %{place: "Centrum Warszawy", distance: "22 km"},
+      %{place: "Lotnisko Chopina", distance: "19 km"},
+      %{place: "Kolej", distance: "Stacja w pobliżu"}
+    ],
     latitude: 52.17,
     longitude: 20.81,
     smallest_unit_m2: 1000,
@@ -22,6 +28,13 @@
     loading: "Doki i bramy z poziomu zero",
     lighting: "LED, świetliki",
     certificate: "BREEAM Excellent",
+    headline: "Blisko Warszawy, przy drodze do reszty kraju",
+    buildings: [
+      %{name: "Budynek A", area_m2: 33_700},
+      %{name: "Budynek B", area_m2: 13_051}
+    ],
+    office_fit_out: "Aranżacja pod najemcę",
+    intended_use: "Magazyn, lekka produkcja",
     description:
       "Dwa budynki klasy A przy węźle Pruszków na A2, na zachód od Warszawy. Park obsługuje stolicę, a autostradą A2 także Łódź i Poznań. Przygotowany pod magazynowanie i lekką produkcję, z pracownikami z aglomeracji warszawskiej.",
     units: [
@@ -55,6 +68,11 @@
     available_area_m2: 12913,
     status: :available,
     summary: "Przy S12 i S17",
+    distances: [
+      %{place: "Droga ekspresowa S17", distance: "2 km"},
+      %{place: "Port Lotniczy Lublin", distance: "4 km"},
+      %{place: "Centrum Lublina", distance: "12 km"}
+    ],
     latitude: 51.22,
     longitude: 22.7,
     units: [
@@ -88,6 +106,10 @@
     available_area_m2: 7275,
     status: :available,
     summary: "Gotowe do najmu od zaraz",
+    distances: [
+      %{place: "Autostrada A4, węzeł Kraków Wieliczka", distance: "3 km"},
+      %{place: "Centrum Krakowa", distance: "14 km"}
+    ],
     latitude: 50.06,
     longitude: 20.05,
     units: [
@@ -104,6 +126,11 @@
     available_area_m2: nil,
     status: :available,
     summary: "Na zachód od Poznania",
+    distances: [
+      %{place: "Autostrada A2, węzeł Poznań Zachód", distance: "2,5 km"},
+      %{place: "Lotnisko Poznań-Ławica", distance: "9 km"},
+      %{place: "Centrum Poznania", distance: "13 km"}
+    ],
     latitude: 52.4,
     longitude: 16.75
   },
@@ -152,6 +179,10 @@
     available_area_m2: nil,
     status: :under_construction,
     summary: "Budowa ruszy wkrótce",
+    distances: [
+      %{place: "Lotnisko Katowice-Pyrzowice", distance: "1 km"},
+      %{place: "Autostrada A1, węzeł Pyrzowice", distance: "3 km"}
+    ],
     latitude: 50.47,
     longitude: 19.08,
     units: [

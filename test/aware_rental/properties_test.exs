@@ -5,6 +5,8 @@ defmodule AwareRental.PropertiesTest do
   alias AwareRental.Owners.Owner
   alias AwareRental.PhotoFixtures
   alias AwareRental.Properties
+  alias AwareRental.Properties.Building
+  alias AwareRental.Properties.Distance
   alias AwareRental.Properties.Filter
   alias AwareRental.Properties.MapArea
   alias AwareRental.Properties.Photo
@@ -558,7 +560,7 @@ defmodule AwareRental.PropertiesTest do
     end
   end
 
-  test "an Owner's Properties are listed by name with their Units, and no other Owner's" do
+  test "an Owner's Properties with Units are listed first, then by name, with their Units, and no other Owner's" do
     owner = PropertiesFixtures.owner_fixture()
     scope = AccountsFixtures.scope_fixture(%{owner: owner})
     lublin = PropertiesFixtures.property_fixture(%{owner: owner, name: "Park Lublin"})
@@ -573,9 +575,47 @@ defmodule AwareRental.PropertiesTest do
 
     properties = Properties.list_owner_properties(scope)
 
-    assert Enum.map(properties, & &1.name) == ["Park Kraków", "Park Lublin"]
-    assert [%Property{units: []}, %Property{units: units}] = properties
+    assert Enum.map(properties, & &1.name) == ["Park Lublin", "Park Kraków"]
+    assert [%Property{units: units}, %Property{units: []}] = properties
     assert Enum.map(units, & &1.id) == [first.id, second.id]
+  end
+
+  test "an Owner's Properties without Units, drafts among them, follow the ones with Units by name" do
+    owner = PropertiesFixtures.owner_fixture()
+    scope = AccountsFixtures.scope_fixture(%{owner: owner})
+    plain_d = PropertiesFixtures.property_fixture(%{owner: owner, name: "D"})
+    with_units_c = PropertiesFixtures.property_fixture(%{owner: owner, name: "C"})
+    draft_b = PropertiesFixtures.draft_property_fixture(%{owner: owner, name: "B"})
+    plain_a = PropertiesFixtures.property_fixture(%{owner: owner, name: "A"})
+    with_units_e = PropertiesFixtures.property_fixture(%{owner: owner, name: "E"})
+    PropertiesFixtures.unit_fixture(%{property: with_units_c})
+    PropertiesFixtures.unit_fixture(%{property: with_units_e})
+    PropertiesFixtures.unit_fixture(%{property: with_units_e})
+
+    assert scope |> Properties.list_owner_properties() |> Enum.map(& &1.id) == [
+             with_units_c.id,
+             with_units_e.id,
+             plain_a.id,
+             draft_b.id,
+             plain_d.id
+           ]
+  end
+
+  test "an Owner's Properties come a page at a time in the same order, and the count covers drafts but no other Owner's" do
+    owner = PropertiesFixtures.owner_fixture()
+    scope = AccountsFixtures.scope_fixture(%{owner: owner})
+    plain_b = PropertiesFixtures.property_fixture(%{owner: owner, name: "B"})
+    draft_a = PropertiesFixtures.draft_property_fixture(%{owner: owner, name: "A"})
+    with_units = PropertiesFixtures.property_fixture(%{owner: owner, name: "C"})
+    PropertiesFixtures.unit_fixture(%{property: with_units})
+    PropertiesFixtures.property_fixture(%{name: "Obcy"})
+
+    first = Properties.list_owner_properties(scope, %{limit: 2, offset: 0})
+    rest = Properties.list_owner_properties(scope, %{limit: 2, offset: 2})
+
+    assert Enum.map(first ++ rest, & &1.id) == [with_units.id, draft_a.id, plain_b.id]
+    assert [%Property{units: [_unit]} | _properties] = first
+    assert Properties.count_owner_properties(scope) == 3
   end
 
   test "an Owner gets their own Property with its Units by id" do
@@ -1261,6 +1301,28 @@ defmodule AwareRental.PropertiesTest do
     assert offer_names(scope, :planned) == ["C"]
     assert offer_names(scope, :under_construction) == ["B"]
     assert offer_names(scope, nil) == ["A", "B", "C"]
+  end
+
+  test "an Owner's offers come a page at a time by name, and their count follows the status but leaves out drafts and other Owners'" do
+    owner = PropertiesFixtures.owner_fixture()
+    scope = AccountsFixtures.scope_fixture(%{owner: owner})
+    PropertiesFixtures.property_fixture(%{owner: owner, name: "C", status: :planned})
+    PropertiesFixtures.property_fixture(%{owner: owner, name: "A", status: :available})
+    PropertiesFixtures.property_fixture(%{owner: owner, name: "B", status: :available})
+    PropertiesFixtures.draft_property_fixture(%{owner: owner, name: "Szkic"})
+    PropertiesFixtures.property_fixture(%{name: "Obcy", status: :available})
+
+    page = fn status, offset ->
+      scope
+      |> Properties.list_owner_offers(status, %{limit: 2, offset: offset})
+      |> Enum.map(& &1.name)
+    end
+
+    assert page.(nil, 0) == ["A", "B"]
+    assert page.(nil, 2) == ["C"]
+    assert page.(:available, 0) == ["A", "B"]
+    assert Properties.count_owner_offers(scope, nil) == 3
+    assert Properties.count_owner_offers(scope, :available) == 2
   end
 
   test "a status parameter is read as a known status only" do
@@ -2226,31 +2288,118 @@ defmodule AwareRental.PropertiesTest do
     end
   end
 
-  test "the Property named as first leads the first page and does not come back on a later page" do
+  test "a Property's position is its index in the full ordered list for every Property, every sort order, with and without a map area" do
     owner = PropertiesFixtures.owner_fixture()
+    area = MapArea.new(%{west: 16.0, south: 50.0, east: 22.0, north: 53.0})
 
-    [first, second, third, fourth] =
-      for name <- ["A", "B", "C", "D"],
-          do: PropertiesFixtures.property_fixture(%{owner: owner, name: name})
+    for %{voivodeship: voivodeship, latitude: latitude, longitude: longitude} <- [
+          %{voivodeship: :mazowieckie, latitude: 52.23, longitude: 21.01},
+          %{voivodeship: :dolnoslaskie, latitude: 51.11, longitude: 17.03},
+          %{voivodeship: :pomorskie, latitude: 54.35, longitude: 18.65}
+        ],
+        %{status: status, completion_date: completion_date} <- [
+          %{status: :available, completion_date: nil},
+          %{status: :under_construction, completion_date: ~D[2027-03-01]},
+          %{status: :planned, completion_date: nil},
+          %{status: :planned, completion_date: ~D[2027-03-01]}
+        ],
+        %{name: name, rent: rent, available_area_m2: available_area_m2} <- [
+          %{name: "Park B", rent: "4.50", available_area_m2: 3_000},
+          %{name: "Park A", rent: nil, available_area_m2: nil},
+          %{name: "Park B", rent: "3.90", available_area_m2: 3_000}
+        ] do
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        name: name,
+        voivodeship: voivodeship,
+        latitude: latitude,
+        longitude: longitude,
+        status: status,
+        completion_date: completion_date,
+        base_rent_eur_m2: rent && Decimal.new(rent),
+        total_area_m2: 10_000,
+        available_area_m2: available_area_m2
+      })
+    end
 
-    page = %{limit: 2, first_id: third.id}
+    for sort <- [:match, :rent, :area, :date], bounds <- [nil, area] do
+      filter = %Filter{sort: sort}
 
-    assert Enum.map(Properties.list_properties(%Filter{}, Map.put(page, :offset, 0)), & &1.id) ==
-             [third.id, first.id]
+      all_ids =
+        filter
+        |> Properties.list_properties(%{limit: 100, offset: 0, bounds: bounds})
+        |> Enum.map(& &1.id)
 
-    assert Enum.map(Properties.list_properties(%Filter{}, Map.put(page, :offset, 2)), & &1.id) ==
-             [second.id, fourth.id]
+      positions = Enum.map(all_ids, &Properties.position_of(filter, %{bounds: bounds}, &1))
+
+      assert length(all_ids) == if(bounds, do: 24, else: 36)
+      assert positions == Enum.to_list(0..(length(all_ids) - 1))
+    end
   end
 
-  test "naming a Property as first that does not match leaves the order as it is" do
+  test "a filter matches a published Property that meets it, and not one filtered out, a draft or an unknown id" do
     owner = PropertiesFixtures.owner_fixture()
-    first = PropertiesFixtures.property_fixture(%{owner: owner, name: "A"})
-    second = PropertiesFixtures.property_fixture(%{owner: owner, name: "B"})
+    match = PropertiesFixtures.property_fixture(%{owner: owner, voivodeship: :mazowieckie})
     elsewhere = PropertiesFixtures.property_fixture(%{owner: owner, voivodeship: :slaskie})
+    draft = PropertiesFixtures.draft_property_fixture(%{owner: owner})
+    filter = %Filter{voivodeship: :mazowieckie}
 
-    assert %Filter{voivodeship: :mazowieckie}
-           |> Properties.list_properties(%{limit: 10, offset: 0, first_id: elsewhere.id})
-           |> Enum.map(& &1.id) == [first.id, second.id]
+    assert Properties.matches?(filter, %{}, match.id)
+    refute Properties.matches?(filter, %{}, elsewhere.id)
+    refute Properties.matches?(%Filter{}, %{}, draft.id)
+    refute Properties.matches?(%Filter{}, %{}, match.id + elsewhere.id + draft.id + 1000)
+  end
+
+  test "a Property's position within a map area counts only the Properties inside it" do
+    owner = PropertiesFixtures.owner_fixture()
+    area = MapArea.new(%{west: 20.5, south: 52.0, east: 21.5, north: 52.5})
+
+    PropertiesFixtures.property_fixture(%{
+      owner: owner,
+      name: "A Wrocław",
+      latitude: 51.11,
+      longitude: 17.03
+    })
+
+    first_inside =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        name: "B Warszawa",
+        latitude: 52.23,
+        longitude: 21.01
+      })
+
+    second_inside =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        name: "C Warszawa",
+        latitude: 52.25,
+        longitude: 21.05
+      })
+
+    assert Properties.position_of(%Filter{}, %{bounds: area}, first_inside.id) == 0
+    assert Properties.position_of(%Filter{}, %{bounds: area}, second_inside.id) == 1
+    assert Properties.position_of(%Filter{}, %{}, second_inside.id) == 2
+  end
+
+  test "a Property filtered out, outside the map area, a draft or an unknown id has no position" do
+    owner = PropertiesFixtures.owner_fixture()
+    area = MapArea.new(%{west: 20.5, south: 52.0, east: 21.5, north: 52.5})
+
+    elsewhere =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        voivodeship: :slaskie,
+        latitude: 50.26,
+        longitude: 19.02
+      })
+
+    draft = PropertiesFixtures.draft_property_fixture(%{owner: owner})
+
+    assert Properties.position_of(%Filter{voivodeship: :mazowieckie}, %{}, elsewhere.id) == nil
+    assert Properties.position_of(%Filter{}, %{bounds: area}, elsewhere.id) == nil
+    assert Properties.position_of(%Filter{}, %{}, draft.id) == nil
+    assert Properties.position_of(%Filter{}, %{}, elsewhere.id + draft.id + 1000) == nil
   end
 
   test "a map area lists and counts only the Properties inside it" do
@@ -2363,5 +2512,238 @@ defmodule AwareRental.PropertiesTest do
         ] do
       assert Properties.get_published_property(id) == nil
     end
+  end
+
+  test "a Property stores up to four distances, each a place and a distance, trimmed, and drops blank pairs" do
+    scope = AccountsFixtures.scope_fixture()
+
+    assert {:ok, draft} =
+             Properties.save_draft(scope, %{
+               "name" => "Park",
+               "distances" => %{
+                 "0" => %{"place" => " Autostrada A2, węzeł Pruszków ", "distance" => "1,5 km"},
+                 "1" => %{"place" => "", "distance" => " "},
+                 "2" => %{"place" => "Centrum Warszawy", "distance" => "22 km"},
+                 "3" => %{"place" => "", "distance" => ""}
+               }
+             })
+
+    assert [
+             %Distance{place: "Autostrada A2, węzeł Pruszków", distance: "1,5 km"},
+             %Distance{place: "Centrum Warszawy", distance: "22 km"}
+           ] = Repo.reload!(draft).distances
+  end
+
+  test "a Property without distances has an empty list of them" do
+    property = PropertiesFixtures.property_fixture()
+
+    assert Repo.reload!(property).distances == []
+  end
+
+  test "changing a Property's distances replaces them, and clearing every pair removes them all" do
+    scope = AccountsFixtures.scope_fixture()
+
+    {:ok, draft} =
+      Properties.save_draft(scope, %{
+        "name" => "Park",
+        "distances" => %{"0" => %{"place" => "Lotnisko Chopina", "distance" => "19 km"}}
+      })
+
+    assert {:ok, _changed} =
+             Properties.update_property(scope, draft.id, %{
+               "distances" => %{"0" => %{"place" => "Kolej", "distance" => "Stacja w pobliżu"}}
+             })
+
+    assert [%Distance{place: "Kolej", distance: "Stacja w pobliżu"}] =
+             Repo.reload!(draft).distances
+
+    assert {:ok, _cleared} =
+             Properties.update_property(scope, draft.id, %{
+               "distances" => %{"0" => %{"place" => "", "distance" => ""}}
+             })
+
+    assert Repo.reload!(draft).distances == []
+  end
+
+  test "a distance needs both its place and its distance once either is given" do
+    scope = AccountsFixtures.scope_fixture()
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{
+               "name" => "Park",
+               "distances" => %{
+                 "0" => %{"place" => "Centrum Warszawy", "distance" => ""},
+                 "1" => %{"place" => "", "distance" => "19 km"}
+               }
+             })
+
+    assert errors_on(changeset) == %{
+             distances: [%{distance: ["Uzupełnij to pole"]}, %{place: ["Uzupełnij to pole"]}]
+           }
+
+    assert Repo.aggregate(Property, :count) == 0
+  end
+
+  test "a distance's place is limited to 80 characters and its distance to 20, without control characters" do
+    scope = AccountsFixtures.scope_fixture()
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{
+               "name" => "Park",
+               "distances" => %{
+                 "0" => %{
+                   "place" => String.duplicate("a", 81),
+                   "distance" => String.duplicate("1", 21)
+                 },
+                 "1" => %{"place" => "Centrum\nWarszawy", "distance" => "22\u0007 km"}
+               }
+             })
+
+    assert errors_on(changeset) == %{
+             distances: [
+               %{place: ["Najwyżej 80 znaków"], distance: ["Najwyżej 20 znaków"]},
+               %{place: ["Usuń niedozwolone znaki"], distance: ["Usuń niedozwolone znaki"]}
+             ]
+           }
+  end
+
+  test "a Property takes at most four distances" do
+    scope = AccountsFixtures.scope_fixture()
+
+    distances =
+      Map.new(0..4, fn index ->
+        {Integer.to_string(index), %{"place" => "Miejsce #{index}", "distance" => "#{index} km"}}
+      end)
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{"name" => "Park", "distances" => distances})
+
+    assert %{distances: ["Najwyżej 4 odległości"]} = errors_on(changeset)
+  end
+
+  test "a crafted list of many blank distance pairs is refused without casting them" do
+    scope = AccountsFixtures.scope_fixture()
+
+    distances =
+      Map.new(0..999, fn index ->
+        {Integer.to_string(index), %{"place" => "", "distance" => ""}}
+      end)
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{"name" => "Park", "distances" => distances})
+
+    assert errors_on(changeset) == %{distances: ["Najwyżej 4 odległości"]}
+  end
+
+  test "a Property stores its headline, office fit-out and intended use, trimmed" do
+    scope = AccountsFixtures.scope_fixture()
+
+    {:ok, draft} =
+      Properties.save_draft(scope, %{
+        "name" => "Park",
+        "headline" => " Blisko Warszawy, przy drodze do reszty kraju ",
+        "office_fit_out" => "Aranżacja pod najemcę",
+        "intended_use" => "Magazyn, lekka produkcja"
+      })
+
+    assert %Property{
+             headline: "Blisko Warszawy, przy drodze do reszty kraju",
+             office_fit_out: "Aranżacja pod najemcę",
+             intended_use: "Magazyn, lekka produkcja"
+           } = Repo.reload!(draft)
+  end
+
+  test "the headline is limited to 90 characters, office fit-out and intended use to 80, without control characters" do
+    scope = AccountsFixtures.scope_fixture()
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{
+               "name" => "Park",
+               "headline" => String.duplicate("a", 91),
+               "office_fit_out" => String.duplicate("a", 81),
+               "intended_use" => "Magazyn\nprodukcja"
+             })
+
+    assert errors_on(changeset) == %{
+             headline: ["Najwyżej 90 znaków"],
+             office_fit_out: ["Najwyżej 80 znaków"],
+             intended_use: ["Usuń niedozwolone znaki"]
+           }
+  end
+
+  test "a Property stores up to eight buildings, each a name and an area, and drops blank pairs" do
+    scope = AccountsFixtures.scope_fixture()
+
+    {:ok, draft} =
+      Properties.save_draft(scope, %{
+        "name" => "Park",
+        "buildings" => %{
+          "0" => %{"name" => " Budynek A ", "area_m2" => "33700"},
+          "1" => %{"name" => "", "area_m2" => ""},
+          "2" => %{"name" => "Budynek B", "area_m2" => "13051"}
+        }
+      })
+
+    assert [
+             %Building{name: "Budynek A", area_m2: 33_700},
+             %Building{name: "Budynek B", area_m2: 13_051}
+           ] = Repo.reload!(draft).buildings
+
+    assert {:ok, _cleared} =
+             Properties.update_property(scope, draft.id, %{
+               "buildings" => %{"0" => %{"name" => "", "area_m2" => ""}}
+             })
+
+    assert Repo.reload!(draft).buildings == []
+  end
+
+  test "a building needs both its name and a positive whole area, and a name of at most 40 characters" do
+    scope = AccountsFixtures.scope_fixture()
+
+    assert {:error, changeset} =
+             Properties.save_draft(scope, %{
+               "name" => "Park",
+               "buildings" => %{
+                 "0" => %{"name" => "Budynek A", "area_m2" => ""},
+                 "1" => %{"name" => "", "area_m2" => "1000"},
+                 "2" => %{"name" => "Budynek C", "area_m2" => "0"},
+                 "3" => %{"name" => "Budynek D", "area_m2" => "-5"},
+                 "4" => %{"name" => "Budynek E", "area_m2" => "dużo"},
+                 "5" => %{"name" => String.duplicate("a", 41), "area_m2" => "100"},
+                 "6" => %{"name" => "Budynek\u0007G", "area_m2" => "100"}
+               }
+             })
+
+    assert errors_on(changeset) == %{
+             buildings: [
+               %{area_m2: ["Uzupełnij to pole"]},
+               %{name: ["Uzupełnij to pole"]},
+               %{area_m2: ["Podaj powierzchnię większą od zera"]},
+               %{area_m2: ["Podaj powierzchnię większą od zera"]},
+               %{area_m2: ["Nieprawidłowa wartość"]},
+               %{name: ["Najwyżej 40 znaków"]},
+               %{name: ["Usuń niedozwolone znaki"]}
+             ]
+           }
+  end
+
+  test "a Property takes at most eight buildings, and a crafted list of many pairs is refused" do
+    scope = AccountsFixtures.scope_fixture()
+
+    buildings = fn count ->
+      Map.new(1..count, fn index ->
+        {Integer.to_string(index), %{"name" => "Budynek #{index}", "area_m2" => "1000"}}
+      end)
+    end
+
+    assert {:error, nine} =
+             Properties.save_draft(scope, %{"name" => "Park", "buildings" => buildings.(9)})
+
+    assert %{buildings: ["Najwyżej 8 budynków"]} = errors_on(nine)
+
+    assert {:error, fifty} =
+             Properties.save_draft(scope, %{"name" => "Park", "buildings" => buildings.(50)})
+
+    assert errors_on(fifty) == %{buildings: ["Najwyżej 8 budynków"]}
   end
 end

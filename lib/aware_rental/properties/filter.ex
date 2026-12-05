@@ -72,6 +72,11 @@ defmodule AwareRental.Properties.Filter do
     Enum.any?(@advanced_fields, &(Map.fetch!(filter, &1) != Map.fetch!(default, &1)))
   end
 
+  def same_matches?(%__MODULE__{} = filter, %__MODULE__{} = other) do
+    default_sort = %__MODULE__{}.sort
+    %{filter | sort: default_sort} == %{other | sort: default_sort}
+  end
+
   def only_voivodeship?(%__MODULE__{voivodeship: nil}), do: false
   def only_voivodeship?(%__MODULE__{} = filter), do: %{filter | voivodeship: nil} == %__MODULE__{}
 

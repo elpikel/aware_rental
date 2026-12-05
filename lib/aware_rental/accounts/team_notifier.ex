@@ -4,15 +4,17 @@ defmodule AwareRental.Accounts.TeamNotifier do
   import Swoosh.Email
 
   alias AwareRental.Accounts.CallRequest
-  alias AwareRental.Accounts.OwnerRegistration
+  alias AwareRental.Accounts.User
   alias AwareRental.EmailLayout
   alias AwareRental.Mailer
+  alias AwareRental.Owners.Owner
 
   @registration_intro "Nowe zgłoszenie konta właściciela na AwareRental."
   @call_request_intro "Właściciel prosi o rozmowę. Oddzwońcie na podany numer."
   @team_footer_note "Dostajesz tę wiadomość, bo ten adres jest skrzynką zespołu AwareRental."
 
-  def deliver_owner_registration(%OwnerRegistration{} = registration) do
+  def deliver_owner_registration(%User{owner: %Owner{} = owner} = user) do
+    registration = %{company: owner.name, name: user.name, email: user.email, phone: user.phone}
     command = approval_command(registration.email)
 
     team_email()
@@ -67,7 +69,7 @@ defmodule AwareRental.Accounts.TeamNotifier do
   defp approval_command(email) do
     %{
       label: "Po weryfikacji firmy zatwierdź konto poleceniem:",
-      text: "mix aware_rental.approve_owner '#{email}'"
+      text: "#{Application.fetch_env!(:aware_rental, :approve_owner_command)} '#{email}'"
     }
   end
 

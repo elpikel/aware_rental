@@ -19,16 +19,18 @@ const SELECTED_POINT_LAYER_ID = "property-selected"
 const SELECTED_LABEL_LAYER_ID = "property-selected-label"
 const POLAND_CENTER = [19.3, 52.0]
 const POLAND_ZOOM = 5.4
+const POLAND_BOUNDS = [14.1, 49.0, 24.2, 54.9]
 const FIT_OPTIONS = {padding: 64, maxZoom: 10}
 const MOVE_REPORT_DELAY_MS = 250
 // Passed as event data on every move the hook starts itself, so its moveend is not reported as the visitor's.
 const OWN_MOVE = {ownMove: true}
+// A failed points request is retried after each of these delays, then left until the next points_changed.
+const POINTS_RETRY_DELAYS_MS = [2000, 4000, 8000]
 
 const EMPTY_COLLECTION = {type: "FeatureCollection", features: []}
 
 const toFeature = ({id, name, status, lat, lng}) => ({
   type: "Feature",
-  id,
   geometry: {type: "Point", coordinates: [lng, lat]},
   properties: {id, name, status},
 })
@@ -129,8 +131,12 @@ export const PropertyMap = {
     this.removed = false
     this.shownKey = null
     this.visitorMoved = false
+    this.selectedBeforeDisconnect = null
+    this.restoringSelectionId = null
     this.moveReportTimer = null
     this.loadErrorLogged = false
+    this.pointsRetryTimer = null
+    this.pointsRetries = 0
 
     this.handleEvent("points_changed", points => this.showPoints(points))
     this.handleEvent("property_selected", point => this.select(point))
@@ -145,13 +151,27 @@ export const PropertyMap = {
     )
   },
 
+  // LiveView calls disconnected() before the socket drops and reconnected() once the view has rejoined and
+  // applied the join's events, which reset the selection to the address's; the visitor's choice is re-sent
+  // as a row click (selected, no list jump, no map move).
+  disconnected() {
+    this.selectedBeforeDisconnect = this.selected
+  },
+
   reconnected() {
     if (this.loaded && this.visitorMoved) this.reportView()
+    const selected = this.selectedBeforeDisconnect
+    this.selectedBeforeDisconnect = null
+    if (this.selectable && selected) {
+      this.restoringSelectionId = selected.id
+      this.pushEvent("select_property", {id: selected.id})
+    }
   },
 
   destroyed() {
     this.removed = true
     clearTimeout(this.moveReportTimer)
+    clearTimeout(this.pointsRetryTimer)
     if (this.map) this.map.remove()
   },
 
@@ -219,31 +239,35 @@ export const PropertyMap = {
 
   applyPoints({duration}) {
     const key = sourceKey(this.points)
-    if (key !== this.shownKey) {
+    const newPoints = key !== this.shownKey
+    if (newPoints) {
       this.shownKey = key
+      clearTimeout(this.pointsRetryTimer)
+      this.pointsRetries = 0
       this.unhover()
-      const {url, points} = this.points
-      const data = url ? new URL(url, window.location.href).href : toFeatureCollection(points)
-      this.map.getSource(SOURCE_ID).setData(data)
-      this.fitTo(this.points.bbox, duration)
+      this.loadPoints()
     }
+    if (newPoints || this.points.refit) this.fitTo(this.points.bbox, duration)
     this.drawSelected()
   },
 
   fitTo(bbox, duration) {
     this.visitorMoved = false
     clearTimeout(this.moveReportTimer)
-    if (!bbox) return
-    const [west, south, east, north] = bbox
+    const target = this.el.dataset.initialView === "country" ? POLAND_BOUNDS : bbox
+    if (!target) return
+    const [west, south, east, north] = target
     this.map.fitBounds([[west, south], [east, north]], {...FIT_OPTIONS, duration}, OWN_MOVE)
   },
 
   select(point) {
+    const restoring = point.id === this.restoringSelectionId
+    this.restoringSelectionId = null
     this.selected = point
     if (!this.loaded) return
 
     this.drawSelected()
-    this.revealSelected()
+    if (!restoring) this.revealSelected()
   },
 
   drawSelected() {
@@ -285,10 +309,31 @@ export const PropertyMap = {
     })
   },
 
+  loadPoints() {
+    const {url, points} = this.points
+    const data = url ? new URL(url, window.location.href).href : toFeatureCollection(points)
+    this.map.getSource(SOURCE_ID).setData(data)
+  },
+
+  // Retries while the failed points are still the wanted ones; once the delays run out, shownKey is
+  // cleared so the next points_changed for the same address loads them again.
   onSourceError(event) {
-    if (event.sourceId !== SOURCE_ID || this.loadErrorLogged) return
-    this.loadErrorLogged = true
-    console.error("Map points could not be loaded", event.error)
+    if (event.sourceId !== SOURCE_ID) return
+    if (!this.loadErrorLogged) {
+      this.loadErrorLogged = true
+      console.error("Map points could not be loaded", event.error)
+    }
+    const delay = POINTS_RETRY_DELAYS_MS[this.pointsRetries]
+    if (delay === undefined) {
+      this.shownKey = null
+      return
+    }
+    this.pointsRetries += 1
+    const failedKey = this.shownKey
+    clearTimeout(this.pointsRetryTimer)
+    this.pointsRetryTimer = setTimeout(() => {
+      if (!this.removed && sourceKey(this.points) === failedKey) this.loadPoints()
+    }, delay)
   },
 
   hover(feature) {

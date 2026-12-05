@@ -4,6 +4,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
 
   import AwareRentalWeb.DemandComponents
   import AwareRentalWeb.FormComponents
+  import AwareRentalWeb.PagingComponents
   import AwareRentalWeb.PropertyComponents
 
   alias AwareRental.Inquiries
@@ -15,47 +16,79 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   alias AwareRental.Voivodeships
 
   @first_properties_shown 4
+  @properties_page_size 20
+  @offers_page_size 50
   @matched_requests_shown 3
-  @demand_groups [:voivodeship, :area, :move_in, :requirement]
+  @demand_rows_shown [voivodeship: 1, area: 1, move_in: 1, requirement: 2]
 
   @impl true
   def mount(_params, _session, socket) do
-    properties = Properties.list_owner_properties(socket.assigns.current_scope)
+    scope = socket.assigns.current_scope
+
+    properties =
+      Properties.list_owner_properties(scope, %{limit: @first_properties_shown, offset: 0})
 
     {:ok,
      socket
      |> assign(:page_title, "Panel właściciela")
      |> assign(:today, Date.utc_today())
-     |> assign(:property_count, length(properties))
-     |> assign(:show_all, length(properties) <= @first_properties_shown)
+     |> assign(:property_count, Properties.count_owner_properties(scope))
+     |> assign(:properties_page_size, @properties_page_size)
+     |> assign(:offers_page_size, @offers_page_size)
+     |> assign(:focus_property_id, nil)
+     |> assign(:shown_property_ids, MapSet.new(properties, & &1.id))
      |> assign(:completion_forms, %{})
      |> close_unit_editor()
      |> assign_summary()
      |> assign_demand_blocks()
-     |> show_properties(Enum.take(properties, @first_properties_shown))}
+     |> stream(:properties, properties)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
+    scope = socket.assigns.current_scope
     status = Property.status_from_param(params["status"])
-    offers = Properties.list_owner_offers(socket.assigns.current_scope, status)
+    offers = Properties.list_owner_offers(scope, status, %{limit: @offers_page_size, offset: 0})
 
     {:noreply,
      socket
      |> assign(:offers_status, status)
      |> assign(:offers_filter_form, to_form(%{"status" => to_string(status)}))
+     |> assign(:offer_count, Properties.count_owner_offers(scope, status))
+     |> assign(:loaded_offer_ids, MapSet.new(offers, & &1.id))
      |> stream(:offers, offers, reset: true)}
   end
 
   @impl true
-  def handle_event("show_all_properties", _params, socket) do
-    properties = Properties.list_owner_properties(socket.assigns.current_scope)
+  def handle_event("show_more_properties", _params, socket) do
+    properties =
+      Properties.list_owner_properties(socket.assigns.current_scope, %{
+        limit: @properties_page_size,
+        offset: MapSet.size(socket.assigns.shown_property_ids)
+      })
 
     {:noreply,
      socket
-     |> assign(:show_all, true)
-     |> assign(:property_count, length(properties))
-     |> show_properties(properties)}
+     |> assign(:focus_property_id, first_id(properties))
+     |> update(
+       :shown_property_ids,
+       &MapSet.union(&1, MapSet.new(properties, fn row -> row.id end))
+     )
+     |> stream(:properties, properties)}
+  end
+
+  def handle_event("show_more_offers", _params, socket) do
+    offers =
+      Properties.list_owner_offers(
+        socket.assigns.current_scope,
+        socket.assigns.offers_status,
+        %{limit: @offers_page_size, offset: MapSet.size(socket.assigns.loaded_offer_ids)}
+      )
+
+    {:noreply,
+     socket
+     |> update(:loaded_offer_ids, &MapSet.union(&1, MapSet.new(offers, fn row -> row.id end)))
+     |> stream(:offers, offers)}
   end
 
   def handle_event("filter_offers", params, socket) do
@@ -81,6 +114,18 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
              "Dostępność potwierdzisz tylko dla obiektu dostępnego od zaraz."
            )}
       end
+    end)
+  end
+
+  def handle_event("toggle_completion_form", params, socket) do
+    when_found(socket, fn ->
+      property =
+        Properties.get_owner_property!(socket.assigns.current_scope, params["property_id"])
+
+      {:noreply,
+       socket
+       |> update(:completion_forms, &toggle_completion_form(&1, property))
+       |> refresh_property_card(property)}
     end)
   end
 
@@ -202,22 +247,21 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
     ~H"""
     <Layouts.panel flash={@flash} current_scope={@current_scope} current={:overview}>
       <div class="flex-1 bg-ground text-ink">
-        <div class="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-10">
-          <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
+        <div class="mx-auto max-w-[1376px] px-4 py-6 sm:px-8 lg:py-10">
+          <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div class="min-w-0">
               <p id="owner-name" class="text-sm font-semibold text-muted">
                 {@current_scope.owner.name}
               </p>
-              <h1 class="mt-1 text-3xl font-extrabold leading-tight sm:text-4xl">
+              <h1 class="mt-1 text-3xl font-extrabold leading-tight text-balance sm:text-4xl">
                 Twoja powierzchnia w jednym widoku
               </h1>
             </div>
-            <div class="flex shrink-0 flex-col gap-2 self-start sm:flex-row sm:self-auto">
+            <div class="flex flex-wrap gap-2 sm:justify-end lg:shrink-0 lg:flex-nowrap">
               <.button_link
                 id="import-file-link"
                 navigate={~p"/panel/zrodla-danych"}
                 variant={:secondary}
-                size={:small}
               >
                 <.icon name="hero-arrow-up-tray" class="size-4" /> Import CSV lub Excel
               </.button_link>
@@ -225,14 +269,13 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 id="connect-api-link"
                 navigate={~p"/panel/zrodla-danych#api"}
                 variant={:secondary}
-                size={:small}
               >
                 <.icon name="hero-link" class="size-4" /> Podłącz API lub CRM
               </.button_link>
               <.button_link
                 id="add-property-button"
                 navigate={~p"/panel/nieruchomosci/nowa"}
-                size={:small}
+                variant={:dark}
               >
                 <.icon name="hero-plus" class="size-4" /> Dodaj nieruchomość
               </.button_link>
@@ -242,22 +285,24 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
             Każdy pasek to jedna nieruchomość. Każdy blok to jeden moduł, w skali jego powierzchni.
           </p>
 
-          <dl id="summary" class="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            <div
-              :for={tile <- summary_tiles(@summary)}
-              data-role={tile.role}
-              class={[
-                "rounded-xl p-4 shadow-sm ring-1",
-                if(tile.highlight?,
-                  do: "bg-brand-soft ring-brand/40",
-                  else: "bg-white ring-line"
-                )
-              ]}
+          <section id="summary-section" aria-label="Podsumowanie" class="mt-8">
+            <dl
+              id="summary"
+              class="grid grid-cols-2 overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-line sm:grid-cols-3 lg:grid-cols-6"
             >
-              <dt data-role="label" class="text-xs font-semibold text-muted">{tile.label}</dt>
-              <dd data-role="value" class="mt-1 text-2xl font-extrabold">{tile.value}</dd>
-            </div>
-          </dl>
+              <div
+                :for={tile <- summary_tiles(@summary)}
+                data-role={tile.role}
+                data-highlighted={tile.highlight? && "true"}
+                class={["min-w-0 px-5 py-[18px]", tile.highlight? && "bg-brand-soft"]}
+              >
+                <dt data-role="label" class="text-[13px] text-muted">{tile.label}</dt>
+                <dd data-role="value" class="mt-1 text-2xl font-extrabold tracking-tight">
+                  {tile.value}
+                </dd>
+              </div>
+            </dl>
+          </section>
 
           <section
             id="billing-and-rents"
@@ -265,55 +310,62 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
             class="mt-6 grid overflow-hidden rounded-xl shadow-sm ring-1 ring-line md:grid-cols-2"
           >
             <div id="billing" class="bg-white p-5 sm:p-6">
-              <h2 class="font-bold">Zapytania trafiają prosto do Twojego działu najmu</h2>
-              <p class="mt-1 text-sm leading-relaxed text-muted">
+              <h2 class="text-lg font-extrabold tracking-tight">
+                Zapytania trafiają prosto do Twojego działu najmu
+              </h2>
+              <p class="mt-1 text-[15px] leading-relaxed text-muted">
                 Bez pośrednika po drodze. Rozliczenie: [MODEL OPŁAT]. Najemca nie płaci nic.
               </p>
             </div>
             <div
               id="rents"
-              class="flex flex-col items-start gap-3 bg-brand-soft p-5 sm:p-6"
+              class="flex flex-wrap items-center justify-between gap-x-5 gap-y-3 bg-brand-tint p-5 sm:p-6"
             >
-              <h2 class="font-bold">Podaj stawki czynszu</h2>
-              <%= if @summary.without_rent > 0 do %>
-                <p class="text-sm leading-relaxed text-ink">
-                  Najemcy mogą filtrować i sortować po cenie. Oferta bez stawki wypada z takich wyników.
-                </p>
-                <p id="missing-rents-count" class="text-sm font-semibold text-brand-strong">
-                  Brakuje stawek: {@summary.without_rent}
-                </p>
-                <.button_link
-                  id="fill-rents-link"
-                  navigate={~p"/panel/stawki"}
-                  variant={:dark}
-                  size={:small}
-                >
-                  Uzupełnij stawki
-                </.button_link>
-              <% else %>
-                <p id="all-rents-given" class="text-sm leading-relaxed text-ink">
-                  Wszystkie oferty mają stawkę.
-                </p>
-              <% end %>
+              <div class="min-w-0 flex-[1_1_16rem]">
+                <h2 class="text-lg font-extrabold tracking-tight">Podaj stawki czynszu</h2>
+                <%= if @summary.without_rent > 0 do %>
+                  <p class="mt-1 text-[15px] leading-relaxed text-ink">
+                    Najemcy mogą filtrować i sortować po cenie. Oferta bez stawki wypada z takich wyników.
+                  </p>
+                  <p id="missing-rents-count" class="mt-1 text-sm font-semibold text-brand-strong">
+                    Brakuje stawek: {@summary.without_rent}
+                  </p>
+                <% else %>
+                  <p id="all-rents-given" class="mt-1 text-[15px] leading-relaxed text-ink">
+                    Wszystkie oferty mają stawkę.
+                  </p>
+                <% end %>
+              </div>
+              <.button_link
+                :if={@summary.without_rent > 0}
+                id="fill-rents-link"
+                navigate={~p"/panel/stawki"}
+                size={:small}
+              >
+                Uzupełnij stawki
+              </.button_link>
             </div>
           </section>
 
           <div class={[
             "mt-8 grid grid-cols-1 gap-6",
-            @demand_side? && "lg:grid-cols-[minmax(0,1fr)_20rem]"
+            @demand_side? && "lg:grid-cols-[minmax(0,1fr)_22.5rem]"
           ]}>
             <div class="min-w-0">
               <ul
                 id="occupancy-legend"
                 aria-label="Legenda"
-                class="flex flex-wrap gap-x-5 gap-y-2 text-sm text-muted"
+                class="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink"
               >
                 <li
                   :for={status <- Unit.statuses()}
                   id={"legend-#{status}"}
                   class="flex items-center gap-2"
                 >
-                  <span aria-hidden="true" class={["size-4 shrink-0 rounded", block_classes(status)]}></span>
+                  <span
+                    aria-hidden="true"
+                    class={["size-3.5 shrink-0 rounded-full", block_classes(status)]}
+                  ></span>
                   {Unit.status_label(status)}
                 </li>
               </ul>
@@ -337,19 +389,30 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 <article
                   :for={{dom_id, property} <- @streams.properties}
                   id={dom_id}
-                  class="rounded-xl bg-white p-5 shadow-sm ring-1 ring-line sm:p-6"
+                  tabindex="-1"
+                  phx-mounted={@focus_property_id == property.id && JS.focus()}
+                  class="scroll-mt-4 rounded-xl bg-white p-5 shadow-sm ring-1 ring-line focus:outline-none focus-visible:ring-2 focus-visible:ring-brand sm:p-6"
                 >
-                  <div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                    <.main_photo_image
-                      property={property}
-                      id={"property-thumbnail-#{property.id}"}
-                      loading="lazy"
-                      width="88"
-                      height="60"
-                      class="h-[60px] w-[88px] shrink-0 rounded-lg object-cover ring-1 ring-line"
-                    />
-                    <div :if={!Property.published?(property)} class="min-w-0 md:flex-1">
-                      <h2 class="flex flex-wrap items-center gap-2 text-lg font-bold leading-snug">
+                  <div class="flex flex-wrap items-center gap-4">
+                    <%= if main_photo(property) do %>
+                      <.main_photo_image
+                        property={property}
+                        id={"property-thumbnail-#{property.id}"}
+                        loading="lazy"
+                        width="88"
+                        height="60"
+                        class="h-[60px] w-[88px] shrink-0 rounded-lg object-cover ring-1 ring-line"
+                      />
+                    <% else %>
+                      <div
+                        id={"property-thumbnail-placeholder-#{property.id}"}
+                        aria-hidden="true"
+                        class="bg-hatched h-[60px] w-[88px] shrink-0 rounded-lg ring-1 ring-line"
+                      >
+                      </div>
+                    <% end %>
+                    <div :if={!Property.published?(property)} class="min-w-0 flex-[1_1_14rem]">
+                      <h2 class="flex flex-wrap items-center gap-2 text-xl font-extrabold leading-snug tracking-tight">
                         <span id={"draft-name-#{property.id}"}>{property.name}</span>
                         <span
                           id={"draft-pill-#{property.id}"}
@@ -358,11 +421,13 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                           Szkic
                         </span>
                       </h2>
-                      <p class="mt-1 text-sm text-muted">Niewidoczny dla najemców do publikacji.</p>
+                      <p class="mt-1 text-[15px] text-muted">
+                        Niewidoczny dla najemców do publikacji.
+                      </p>
                     </div>
 
-                    <div :if={Property.published?(property)} class="min-w-0 md:flex-1">
-                      <h2 class="flex flex-wrap items-center gap-x-3 gap-y-1 text-lg font-bold leading-snug">
+                    <div :if={Property.published?(property)} class="min-w-0 flex-[1_1_14rem]">
+                      <h2 class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xl font-extrabold leading-snug tracking-tight">
                         <.link
                           navigate={property_path(property)}
                           id={"property-link-#{property.id}"}
@@ -385,15 +450,8 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                           <.icon name="hero-pencil-square" class="size-4" /> Edytuj
                         </.link>
                       </h2>
-                      <p id={"property-figures-#{property.id}"} class="mt-1 text-sm text-muted">
-                        {format_area(property.total_area_m2)}.
-                        <strong
-                          :if={property.available_area_m2}
-                          data-role="free-area"
-                          class="font-bold text-ink"
-                        >
-                          {format_area(property.available_area_m2)} wolne.
-                        </strong>
+                      <p id={"property-figures-#{property.id}"} class="mt-1 text-[15px] text-muted">
+                        {format_area(property.total_area_m2)}. <.area_highlight property={property} />
                         <span data-role="status-line">{status_line(property, @today)}</span>
                       </p>
                     </div>
@@ -424,11 +482,16 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
 
                     <div :if={Property.published?(property)} class="shrink-0">
                       <%= if Property.completion_date_settable?(property) do %>
-                        <.completion_date_form
-                          property={property}
-                          form={Map.get(@completion_forms, property.id, completion_form(property))}
-                          today={@today}
-                        />
+                        <.action_button
+                          id={"set-completion-date-#{property.id}"}
+                          phx-click="toggle_completion_form"
+                          phx-value-property_id={property.id}
+                          aria-expanded={to_string(Map.has_key?(@completion_forms, property.id))}
+                          variant={:secondary}
+                          size={:small}
+                        >
+                          Ustaw termin oddania
+                        </.action_button>
                       <% else %>
                         <.action_button
                           id={"confirm-availability-#{property.id}"}
@@ -444,12 +507,22 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                     </div>
                   </div>
 
+                  <.completion_date_form
+                    :if={
+                      Property.completion_date_settable?(property) and
+                        Map.has_key?(@completion_forms, property.id)
+                    }
+                    property={property}
+                    form={@completion_forms[property.id]}
+                    today={@today}
+                  />
+
                   <div
                     :if={Property.published?(property)}
                     id={"occupancy-#{property.id}"}
                     role="group"
                     aria-label={"Moduły: #{property.name}"}
-                    class="mt-4 flex flex-wrap gap-1.5"
+                    class="mt-4 flex flex-wrap gap-1"
                   >
                     <%= if property.units == [] do %>
                       <div
@@ -461,7 +534,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                           block_classes(property_block_status(property))
                         ]}
                       >
-                        <span data-role="area" class="font-bold">
+                        <span data-role="area" class="text-[15px] font-extrabold">
                           {format_area(property.total_area_m2)}
                         </span>
                         <span data-role="caption" class="truncate">{status_label(property.status)}</span>
@@ -475,6 +548,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                         phx-click="edit_unit"
                         phx-value-unit_id={unit.id}
                         aria-label={unit_button_label(unit)}
+                        title={unit.tenant_name && Unit.status_label(unit.status)}
                         style={"flex-grow: #{unit.area_m2}"}
                         class={[
                           block_layout_classes(),
@@ -483,12 +557,14 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-strong"
                         ]}
                       >
-                        <span data-role="area" class="font-bold">{format_area(unit.area_m2)}</span>
-                        <span data-role="caption" class="truncate">
-                          {Unit.status_label(unit.status)}
+                        <span data-role="area" class="text-[15px] font-extrabold">
+                          {format_area(unit.area_m2)}
                         </span>
                         <span :if={unit.tenant_name} data-role="tenant" class="truncate">
                           {unit.tenant_name}
+                        </span>
+                        <span :if={!unit.tenant_name} data-role="caption" class="truncate">
+                          {unit_block_caption(unit.status)}
                         </span>
                         <span :if={unit.lease_end} data-role="lease-end" class="truncate opacity-80">
                           do {format_month(unit.lease_end)}
@@ -511,15 +587,15 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 </article>
               </div>
 
-              <div :if={!@show_all} class="mt-6 flex justify-center">
-                <.action_button
-                  id="show-all-properties"
-                  phx-click="show_all_properties"
-                  variant={:secondary}
-                >
-                  Pokaż wszystkie {@property_count} nieruchomości
-                </.action_button>
-              </div>
+              <.load_more
+                id="show-more-properties"
+                event="show_more_properties"
+                loaded={MapSet.size(@shown_property_ids)}
+                total={@property_count}
+                page_size={@properties_page_size}
+                variant={:link}
+                class="mt-4"
+              />
             </div>
 
             <aside
@@ -533,7 +609,10 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 aria-labelledby="matched-requests-block-heading"
                 class="rounded-xl bg-white p-5 shadow-sm ring-1 ring-line"
               >
-                <h2 id="matched-requests-block-heading" class="font-bold">
+                <h2
+                  id="matched-requests-block-heading"
+                  class="text-xl font-extrabold leading-snug tracking-tight"
+                >
                   Najemcy szukający takiej powierzchni jak Twoja
                 </h2>
                 <ul
@@ -567,12 +646,16 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 aria-labelledby="demand-block-heading"
                 class="rounded-xl bg-white p-5 shadow-sm ring-1 ring-line"
               >
-                <h2 id="demand-block-heading" class="font-bold">Czego szukają najemcy</h2>
-                <p class="mt-1 text-sm text-muted">Udział w zapotrzebowaniach z ostatnich 30 dni</p>
+                <h2 id="demand-block-heading" class="text-xl font-extrabold tracking-tight">
+                  Czego szukają najemcy
+                </h2>
+                <p class="mt-1 text-[13px] text-muted">
+                  Udział w zapotrzebowaniach z ostatnich 30 dni
+                </p>
                 <ul class="mt-2">
                   <.demand_row
                     :for={top <- @demand_top_rows}
-                    id={"demand-block-#{top.group}"}
+                    id={top.id}
                     group={top.group}
                     row={top.row}
                   />
@@ -593,86 +676,105 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
           </div>
 
           <section id="oferty" aria-labelledby="offers-heading" class="mt-12 scroll-mt-6">
-            <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <h2 id="offers-heading" class="text-2xl font-extrabold">Wszystkie Twoje oferty</h2>
-                <p class="mt-1 text-sm text-muted">Także w budowie i planowane</p>
-              </div>
-              <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
-                <.form
-                  for={@offers_filter_form}
-                  id="offers-filter"
-                  phx-change="filter_offers"
-                  class="sm:w-56"
-                >
-                  <.select_field
-                    field={@offers_filter_form[:status]}
-                    label="Status"
-                    options={offers_status_options()}
-                  />
-                </.form>
-                <.button_link
-                  id="export-offers"
-                  href={export_path(@offers_status)}
-                  variant={:secondary}
-                  size={:small}
-                >
-                  <.icon name="hero-arrow-down-tray" class="size-4" /> Eksport
-                </.button_link>
-              </div>
-            </div>
-
-            <div class="mt-4 overflow-x-auto rounded-xl bg-white shadow-sm ring-1 ring-line">
-              <table id="offers-table" class="w-full min-w-[44rem] text-left text-sm">
-                <thead class="border-b border-line text-xs font-semibold text-muted">
-                  <tr>
-                    <th scope="col" class="px-4 py-3">Nieruchomość</th>
-                    <th scope="col" class="px-4 py-3">Województwo</th>
-                    <th scope="col" class="px-4 py-3 text-right">Całkowita</th>
-                    <th scope="col" class="px-4 py-3 text-right">Dostępne</th>
-                    <th scope="col" class="px-4 py-3 text-right">Czynsz</th>
-                    <th scope="col" class="px-4 py-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody id="offers" phx-update="stream" class="divide-y divide-line">
-                  <tr id="no-offers" class="hidden only:table-row">
-                    <td colspan="6" class="px-4 py-6 text-center text-muted">
-                      Brak ofert o tym statusie.
-                    </td>
-                  </tr>
-                  <tr
-                    :for={{dom_id, offer} <- @streams.offers}
-                    id={dom_id}
-                    class="transition-colors duration-150 hover:bg-ground"
+            <div
+              id="offers-card"
+              class="overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-line"
+            >
+              <div class="flex flex-col gap-4 px-6 py-5 md:flex-row md:items-center md:justify-between">
+                <div>
+                  <h2 id="offers-heading" class="text-xl font-extrabold tracking-tight">
+                    Wszystkie Twoje oferty
+                  </h2>
+                  <p class="mt-1 text-[13px] text-muted">Także w budowie i planowane</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3">
+                  <.form
+                    for={@offers_filter_form}
+                    id="offers-filter"
+                    phx-change="filter_offers"
+                    class="w-full sm:w-56"
                   >
-                    <td data-role="name" class="px-4 py-3 font-semibold">
-                      <.link
-                        navigate={property_path(offer)}
-                        id={"offer-link-#{offer.id}"}
-                        class={[
-                          "underline-offset-4 hover:text-brand-strong hover:underline",
-                          "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                        ]}
+                    <.select_field
+                      field={@offers_filter_form[:status]}
+                      label="Status"
+                      label_hidden
+                      options={offers_status_options()}
+                    />
+                  </.form>
+                  <.button_link
+                    id="export-offers"
+                    href={export_path(@offers_status)}
+                    variant={:secondary}
+                    size={:small}
+                  >
+                    <.icon name="hero-arrow-down-tray" class="size-4" /> Eksport
+                  </.button_link>
+                </div>
+              </div>
+
+              <div class="overflow-x-auto border-t border-line">
+                <table id="offers-table" class="w-full min-w-[44rem] text-left text-[15px]">
+                  <thead class="border-b border-line bg-ground text-xs font-bold text-muted">
+                    <tr>
+                      <th scope="col" class="px-6 py-3">Nieruchomość</th>
+                      <th scope="col" class="px-4 py-3">Województwo</th>
+                      <th scope="col" class="px-4 py-3 text-right">Całkowita</th>
+                      <th scope="col" class="px-4 py-3 text-right">Dostępne</th>
+                      <th scope="col" class="px-4 py-3 text-right">Czynsz</th>
+                      <th scope="col" class="px-6 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody id="offers" phx-update="stream" class="divide-y divide-line">
+                    <tr id="no-offers" class="hidden only:table-row">
+                      <td colspan="6" class="px-6 py-6 text-center text-muted">
+                        Brak ofert o tym statusie.
+                      </td>
+                    </tr>
+                    <tr
+                      :for={{dom_id, offer} <- @streams.offers}
+                      id={dom_id}
+                      class="transition-colors duration-150 hover:bg-ground"
+                    >
+                      <td data-role="name" class="px-6 py-3 font-semibold">
+                        <.link
+                          navigate={property_path(offer)}
+                          id={"offer-link-#{offer.id}"}
+                          class={[
+                            "underline-offset-4 hover:text-brand-strong hover:underline",
+                            "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                          ]}
+                        >
+                          {offer.name}
+                        </.link>
+                      </td>
+                      <td data-role="voivodeship" class="px-4 py-3">
+                        {Voivodeships.name(offer.voivodeship)}
+                      </td>
+                      <td data-role="total-area" class="px-4 py-3 text-right whitespace-nowrap">
+                        {format_area(offer.total_area_m2)}
+                      </td>
+                      <td
+                        data-role="available-area"
+                        class="px-4 py-3 text-right font-bold whitespace-nowrap"
                       >
-                        {offer.name}
-                      </.link>
-                    </td>
-                    <td data-role="voivodeship" class="px-4 py-3">
-                      {Voivodeships.name(offer.voivodeship)}
-                    </td>
-                    <td data-role="total-area" class="px-4 py-3 text-right whitespace-nowrap">
-                      {format_area(offer.total_area_m2)}
-                    </td>
-                    <td data-role="available-area" class="px-4 py-3 text-right whitespace-nowrap">
-                      {format_area(offer.available_area_m2)}
-                    </td>
-                    <td data-role="rent" class="px-4 py-3 text-right whitespace-nowrap">
-                      {format_rent(offer.base_rent_eur_m2)}
-                    </td>
-                    <td class="px-4 py-3"><.status_pill status={offer.status} /></td>
-                  </tr>
-                </tbody>
-              </table>
+                        {format_area(offer.available_area_m2)}
+                      </td>
+                      <td data-role="rent" class="px-4 py-3 text-right whitespace-nowrap">
+                        {format_rent(offer.base_rent_eur_m2)}
+                      </td>
+                      <td class="px-6 py-3"><.status_pill status={offer.status} /></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <.load_more
+                id="show-more-offers"
+                event="show_more_offers"
+                loaded={MapSet.size(@loaded_offer_ids)}
+                total={@offer_count}
+                page_size={@offers_page_size}
+                class="border-t border-line px-6 py-4"
+              />
             </div>
           </section>
         </div>
@@ -759,7 +861,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
       for={@form}
       id={"completion-form-#{@property.id}"}
       phx-submit="set_completion_date"
-      class="flex flex-col gap-2 sm:flex-row sm:items-end"
+      class="mt-4 flex flex-wrap items-end gap-3 rounded-lg bg-ground p-4"
     >
       <input type="hidden" name="property_id" value={@property.id} />
       <.text_field
@@ -767,15 +869,39 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
         type="date"
         label="Termin oddania"
         min={Date.to_iso8601(@today)}
+        class="w-full sm:w-56"
       />
       <.submit_button
-        id={"set-completion-date-#{@property.id}"}
-        variant={:secondary}
+        id={"save-completion-date-#{@property.id}"}
         size={:small}
+        phx-disable-with="Zapisywanie…"
       >
-        Ustaw termin oddania
+        Zapisz termin
       </.submit_button>
     </.form>
+    """
+  end
+
+  attr :property, Property, required: true
+
+  defp area_highlight(assigns) do
+    assigns = assign(assigns, :negotiating_area_m2, negotiating_area_m2(assigns.property))
+
+    ~H"""
+    <strong
+      :if={@property.available_area_m2 not in [nil, 0]}
+      data-role="free-area"
+      class="font-bold text-ink"
+    >
+      {format_area(@property.available_area_m2)} wolne.
+    </strong>
+    <strong
+      :if={@property.available_area_m2 == 0 and @negotiating_area_m2 > 0}
+      data-role="negotiating-area"
+      class="font-bold text-ink"
+    >
+      {format_area(@negotiating_area_m2)} w negocjacjach.
+    </strong>
     """
   end
 
@@ -803,11 +929,8 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
     |> assign(:unit_form, nil)
   end
 
-  defp show_properties(socket, properties) do
-    socket
-    |> assign(:shown_property_ids, MapSet.new(properties, & &1.id))
-    |> stream(:properties, properties, reset: true)
-  end
+  defp first_id([]), do: nil
+  defp first_id([%Property{id: id} | _properties]), do: id
 
   defp refresh_property(socket, property_id) do
     property = Properties.get_owner_property!(socket.assigns.current_scope, property_id)
@@ -824,9 +947,10 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   end
 
   defp refresh_offer(socket, %Property{} = property) do
-    if Property.published?(property) and socket.assigns.offers_status in [nil, property.status],
-      do: stream_insert(socket, :offers, property),
-      else: socket
+    if MapSet.member?(socket.assigns.loaded_offer_ids, property.id) and
+         socket.assigns.offers_status in [nil, property.status],
+       do: stream_insert(socket, :offers, property),
+       else: socket
   end
 
   defp offers_path(nil), do: ~p"/panel"
@@ -878,15 +1002,17 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   defp top_rows(%{groups: groups}) do
     rows_by_group = Map.new(groups, &{&1.key, &1.rows})
 
-    @demand_groups
-    |> Enum.filter(&(Map.get(rows_by_group, &1, []) != []))
-    |> Enum.map(&%{group: &1, row: top_row(Map.fetch!(rows_by_group, &1))})
-  end
-
-  defp top_row(rows) do
-    rows
-    |> Enum.reject(&(&1.label_key == :other))
-    |> Enum.max_by(& &1.count)
+    Enum.flat_map(@demand_rows_shown, fn {group, shown} ->
+      rows_by_group
+      |> Map.get(group, [])
+      |> Enum.reject(&(&1.label_key == :other))
+      |> Enum.sort_by(& &1.count, :desc)
+      |> Enum.take(shown)
+      |> Enum.with_index(1)
+      |> Enum.map(fn {row, rank} ->
+        %{id: "demand-block-#{group}-#{rank}", group: group, row: row}
+      end)
+    end)
   end
 
   defp assign_summary(socket) do
@@ -904,6 +1030,12 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
 
   defp completion_params(%{"completion" => %{} = completion_params}), do: completion_params
   defp completion_params(_params), do: %{}
+
+  defp toggle_completion_form(completion_forms, %Property{id: id} = property) do
+    if Map.has_key?(completion_forms, id),
+      do: Map.delete(completion_forms, id),
+      else: Map.put(completion_forms, id, completion_form(property))
+  end
 
   defp completion_form(%Property{} = property) do
     to_form(%{"completion_date" => property.completion_date},
@@ -991,6 +1123,15 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
       else: :secondary
   end
 
+  defp negotiating_area_m2(%Property{units: units}) do
+    units
+    |> Enum.filter(&(&1.status == :negotiating))
+    |> Enum.sum_by(& &1.area_m2)
+  end
+
+  defp unit_block_caption(:available), do: "Wolne"
+  defp unit_block_caption(status), do: Unit.status_label(status)
+
   defp property_block_status(%Property{status: :available}), do: :available
   defp property_block_status(%Property{}), do: :in_preparation
 
@@ -999,7 +1140,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   end
 
   defp block_layout_classes do
-    "flex min-h-20 min-w-24 basis-0 flex-col justify-center gap-0.5 rounded-lg px-3 py-2 text-xs"
+    "flex min-h-[88px] min-w-24 basis-0 flex-col justify-center gap-0.5 rounded-[10px] p-3 text-xs"
   end
 
   defp block_classes(:leased), do: "bg-ink text-white"

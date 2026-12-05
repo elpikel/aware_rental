@@ -1,0 +1,24 @@
+#!/bin/sh
+# Approves an Owner account and emails a set-password link, inside the running
+# server (rpc), so no second copy of the app starts:
+#
+#   /app/bin/approve_owner 'anna@firma.pl'
+#
+# The address goes into Elixir code, so only the characters a registration email
+# may have are let through (AwareRental.Validations).
+set -eu
+
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "Użycie (usage): bin/approve_owner EMAIL" >&2
+  exit 64
+fi
+
+case "$1" in
+  *[!A-Za-z0-9._%+@-]*)
+    echo "Nieprawidłowy adres e-mail (invalid email): dozwolone są litery, cyfry i . _ % + - @" >&2
+    exit 64
+    ;;
+esac
+
+cd -P -- "$(dirname -- "$0")"
+exec ./aware_rental rpc "AwareRental.Release.approve_owner(\"$1\")"

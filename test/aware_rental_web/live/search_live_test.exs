@@ -20,7 +20,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(view, "section#map-panel[aria-label='Mapa']")
   end
 
-  test "a Property row shows name, town and Voivodeship, status, total and available area",
+  test "a Property row shows name, town and Voivodeship, status, areas, smallest Unit and base rent",
        %{conn: conn} do
     property =
       property_fixture(%{
@@ -29,7 +29,9 @@ defmodule AwareRentalWeb.SearchLiveTest do
         voivodeship: :dolnoslaskie,
         status: :under_construction,
         total_area_m2: 46_751,
-        available_area_m2: 2_380
+        available_area_m2: 2_380,
+        smallest_unit_m2: 1_000,
+        base_rent_eur_m2: Decimal.new("4.2")
       })
 
     {:ok, view, _html} = live(conn, ~p"/")
@@ -39,17 +41,48 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(view, "#{row} [data-role='location']", "Wrocław · dolnośląskie")
     assert has_element?(view, "#{row} [data-role='status']", "W budowie")
 
-    assert has_element?(
-             view,
-             "#{row} [data-role='total-area']",
-             "Całkowita: 46#{@nbsp}751#{@nbsp}m²"
-           )
+    assert row_facts(view, property) == [
+             "Całkowita: 46#{@nbsp}751#{@nbsp}m²",
+             "Dostępne: 2#{@nbsp}380#{@nbsp}m²",
+             "Moduły od 1#{@nbsp}000#{@nbsp}m²",
+             "Czynsz: 4,20#{@nbsp}€/m²"
+           ]
+  end
 
-    assert has_element?(
-             view,
-             "#{row} [data-role='available-area']",
-             "Dostępne: 2#{@nbsp}380#{@nbsp}m²"
-           )
+  test "a Property row without a base rent or smallest Unit shows only the areas",
+       %{conn: conn} do
+    property =
+      property_fixture(%{
+        total_area_m2: 12_000,
+        available_area_m2: 3_000,
+        smallest_unit_m2: nil,
+        base_rent_eur_m2: nil
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert row_facts(view, property) == [
+             "Całkowita: 12#{@nbsp}000#{@nbsp}m²",
+             "Dostępne: 3#{@nbsp}000#{@nbsp}m²"
+           ]
+  end
+
+  test "a Property row with a base rent but no smallest Unit shows the rent after the areas",
+       %{conn: conn} do
+    property =
+      property_fixture(%{
+        total_area_m2: 12_000,
+        available_area_m2: 3_000,
+        base_rent_eur_m2: Decimal.new("3.95")
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert row_facts(view, property) == [
+             "Całkowita: 12#{@nbsp}000#{@nbsp}m²",
+             "Dostępne: 3#{@nbsp}000#{@nbsp}m²",
+             "Czynsz: 3,95#{@nbsp}€/m²"
+           ]
   end
 
   test "a Property with no available area shows Na zapytanie instead", %{conn: conn} do
@@ -181,7 +214,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
              url: "/mapa/punkty.json",
              points: nil,
              bbox: [17.03, 50.26, 19.02, 51.11],
-             selected: nil
+             selected: nil,
+             refit: false
            }
   end
 
@@ -200,7 +234,15 @@ defmodule AwareRentalWeb.SearchLiveTest do
     {:ok, view, _html} = live(conn, ~p"/")
 
     assert_push_event(view, "points_changed", payload)
-    assert payload == %{url: "/mapa/punkty.json", points: nil, bbox: nil, selected: nil}
+
+    assert payload == %{
+             url: "/mapa/punkty.json",
+             points: nil,
+             bbox: nil,
+             selected: nil,
+             refit: false
+           }
+
     refute_push_event(view, "property_selected", %{})
   end
 
@@ -286,7 +328,9 @@ defmodule AwareRentalWeb.SearchLiveTest do
        %{conn: conn} do
     first = property_fixture(%{name: "Alfa Park", voivodeship: :dolnoslaskie})
     other = property_fixture(%{name: "Beta Park", voivodeship: :slaskie})
+    draft = draft_property_fixture()
     first_id = first.id
+    draft_id = draft.id
 
     {:ok, view, _html} = live(conn, ~p"/")
     view |> element("#select-properties-#{first.id}") |> render_click()
@@ -294,9 +338,13 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     map = element(view, "#property-map")
     render_hook(map, "select_property", %{"from" => "map"})
+    render_hook(map, "select_property", %{"id" => draft.id, "from" => "map"})
     render_hook(map, "select_property", %{"id" => "12abc", "from" => "map"})
     render_hook(map, "select_property", %{"id" => 1.5, "from" => "map"})
     render_hook(map, "select_property", %{"id" => first.id + other.id + 1000, "from" => "map"})
+
+    refute_push_event(view, "property_selected", %{id: ^draft_id})
+    assert ids(view, "#properties > [data-selected]") == ["properties-#{first.id}"]
 
     assert has_element?(
              view,
@@ -414,7 +462,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
              url: "/mapa/punkty.json?ogrzewanie=true&woj=mazowieckie",
              points: nil,
              bbox: [21.0, 52.2, 21.0, 52.2],
-             selected: nil
+             selected: nil,
+             refit: false
            }
   end
 
@@ -488,10 +537,34 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert listed_names(view) == ["Park Wrocław", "Park Warszawa"]
   end
 
-  test "a filter change clears the selection", %{conn: conn} do
-    property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie, heating: true})
-    selected = property_fixture(%{name: "Beta Park", voivodeship: :mazowieckie, heating: true})
+  test "a selected Property that still matches stays selected after a filter change, without moving the list to it",
+       %{conn: conn} do
+    property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
+    selected = property_fixture(%{name: "Beta Park", voivodeship: :mazowieckie})
     property_fixture(%{name: "Gamma Park", voivodeship: :dolnoslaskie})
+    selected_id = selected.id
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    view |> element("#select-properties-#{selected.id}") |> render_click()
+
+    view |> form("#filters", filter: %{voivodeship: "mazowieckie"}) |> render_change()
+
+    assert has_element?(view, "#properties-#{selected.id}[data-selected]")
+    assert listed_names(view) == ["Alfa Park", "Beta Park"]
+
+    assert_push_event(view, "points_changed", %{
+      url: "/mapa/punkty.json?woj=mazowieckie",
+      selected: %{id: ^selected_id}
+    })
+
+    refute_push_event(view, "reveal_row", %{})
+  end
+
+  test "when the selected Property drops out after a filter change the selection is cleared on the list and the map",
+       %{conn: conn} do
+    property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
+    property_fixture(%{name: "Beta Park", voivodeship: :mazowieckie})
+    selected = property_fixture(%{name: "Gamma Park", voivodeship: :dolnoslaskie})
 
     {:ok, view, _html} = live(conn, ~p"/")
     view |> element("#select-properties-#{selected.id}") |> render_click()
@@ -526,7 +599,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
              url: "/mapa/punkty.json?woj=pomorskie",
              points: nil,
              bbox: nil,
-             selected: nil
+             selected: nil,
+             refit: false
            }
   end
 
@@ -645,7 +719,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(property_view, "h1", "Beta Park")
   end
 
-  test "an address naming a listed Property selects it and lists it first", %{conn: conn} do
+  test "an address naming a listed Property selects it without reordering the list", %{conn: conn} do
     first = property_fixture(%{name: "Alfa Park", voivodeship: :dolnoslaskie})
 
     named =
@@ -667,7 +741,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
            )
 
     assert has_element?(view, "#select-properties-#{first.id}[aria-pressed='false']")
-    assert listed_names(view) == ["Beta Park", "Alfa Park"]
+    assert listed_names(view) == ["Alfa Park", "Beta Park"]
 
     assert_push_event(view, "points_changed", %{
       selected: %{id: ^named_id, name: "Beta Park", status: :planned, lat: 50.26, lng: 19.02}
@@ -683,7 +757,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     {:ok, view, _html} = live(conn, ~p"/?woj=mazowieckie&nieruchomosc=#{named.id}")
 
     assert selected_option(view, "#filter_voivodeship") == "mazowieckie"
-    assert listed_names(view) == ["Beta Park", "Alfa Park"]
+    assert listed_names(view) == ["Alfa Park", "Beta Park"]
 
     assert has_element?(
              view,
@@ -693,12 +767,18 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(view, "#properties > [data-selected] [data-role='name']", "Beta Park")
   end
 
-  test "an address naming an unknown, filtered-out or malformed Property selects nothing",
+  test "an address naming an unknown, filtered-out, draft or malformed Property selects nothing",
        %{conn: conn} do
     first = property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
     filtered_out = property_fixture(%{name: "Beta Park", voivodeship: :dolnoslaskie})
+    draft = draft_property_fixture()
 
-    for nieruchomosc <- ["#{first.id + filtered_out.id + 1000}", "#{filtered_out.id}", "12abc"] do
+    for nieruchomosc <- [
+          "#{first.id + filtered_out.id + draft.id + 1000}",
+          "#{filtered_out.id}",
+          "#{draft.id}",
+          "12abc"
+        ] do
       {:ok, view, _html} =
         live(conn, ~p"/?woj=mazowieckie&nieruchomosc=#{nieruchomosc}")
 
@@ -1025,6 +1105,15 @@ defmodule AwareRentalWeb.SearchLiveTest do
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
   end
 
+  defp row_facts(view, property) do
+    view
+    |> element("#properties-#{property.id} [data-role='facts']")
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("[data-role='facts'] > span")
+    |> Enum.map(&(&1 |> LazyHTML.text() |> String.split() |> Enum.join(" ")))
+  end
+
   defp results_count(view) do
     view
     |> element("#results-count")
@@ -1167,7 +1256,6 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/")
     assert has_element?(view, "#property-map[data-selectable][data-reports-moves]")
-    refute has_element?(view, "#property-map[data-row-id-prefix]")
 
     {:ok, property_view, _html} =
       live(conn, AwareRentalWeb.PropertyComponents.property_path(property))
@@ -1175,7 +1263,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     refute has_element?(property_view, "#property-location-map[data-reports-moves]")
   end
 
-  test "the list shows the first 50 of 120 Properties, Pokaż więcej adds 50 and then the last 20, and then disappears",
+  test "the list shows the first 50 of 120 Properties, Pokaż kolejne adds 50 and then the last 20, and then disappears",
        %{conn: conn} do
     properties = numbered_properties_fixture(120, %{})
 
@@ -1183,7 +1271,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
     assert results_count(view) == "Wyniki: 120"
-    assert has_element?(view, "#load-more", "Pokaż więcej")
+    assert text(view, "#load-more") == "Pokaż kolejne 50"
 
     view |> element("#load-more") |> render_click()
     assert row_ids(view) == properties |> Enum.take(100) |> Enum.map(&row_id/1)
@@ -1255,7 +1343,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     assert row_ids(view) == [row_id(warsaw), row_id(praga)]
     assert results_count(view) == "Wyniki: 2 na mapie (z 3)"
-    assert_push_event(view, "list_reset", %{reveal_first: false})
+    assert_push_event(view, "list_reset", %{})
     refute_push_event(view, "points_changed", %{})
   end
 
@@ -1340,11 +1428,12 @@ defmodule AwareRentalWeb.SearchLiveTest do
     refute_push_event(view, "list_reset", %{})
   end
 
-  test "clicking a point of a Property not yet loaded selects it, lists it first and takes the list to its top",
+  test "clicking a point of a Property not yet loaded jumps the list to its place, keeps the order and reveals its row",
        %{conn: conn} do
-    properties = numbered_properties_fixture(60, %{})
-    clicked = Enum.at(properties, 55)
+    properties = numbered_properties_fixture(120, %{})
+    clicked = Enum.at(properties, 80)
     clicked_id = clicked.id
+    clicked_row_id = row_id(clicked)
 
     {:ok, view, _html} = live(conn, ~p"/")
     refute has_element?(view, "#properties-#{clicked.id}")
@@ -1353,17 +1442,176 @@ defmodule AwareRentalWeb.SearchLiveTest do
     |> element("#property-map")
     |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
 
-    assert [first_row_id | _rows] = row_ids(view)
-    assert first_row_id == row_id(clicked)
-    assert length(row_ids(view)) == 50
-    assert has_element?(view, "#properties-#{clicked.id}[data-selected]")
-    assert_push_event(view, "list_reset", %{reveal_first: true})
+    assert row_ids(view) == properties |> Enum.slice(70..119) |> Enum.map(&row_id/1)
+    assert ids(view, "#properties > [data-selected]") == [row_id(clicked)]
+    assert has_element?(view, "#load-previous", "Pokaż wcześniejsze")
+    refute has_element?(view, "#load-more")
+    assert_push_event(view, "reveal_row", %{id: ^clicked_row_id})
     assert_push_event(view, "property_selected", %{id: ^clicked_id})
+  end
+
+  test "after a jump, Pokaż wcześniejsze prepends the rows before the window in order until the top is reached",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{})
+    clicked = Enum.at(properties, 80)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    view |> element("#load-previous") |> render_click()
+
+    assert row_ids(view) == properties |> Enum.slice(20..119) |> Enum.map(&row_id/1)
+    assert has_element?(view, "#load-previous")
+
+    view |> element("#load-previous") |> render_click()
+
+    assert row_ids(view) == Enum.map(properties, &row_id/1)
+    refute has_element?(view, "#load-previous")
+  end
+
+  test "reaching the top of a jumped list loads the earlier rows, three requests in a row prepend each row exactly once and one more does nothing",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(170, %{})
+    clicked = Enum.at(properties, 160)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    assert row_ids(view) == properties |> Enum.slice(150..169) |> Enum.map(&row_id/1)
+    assert attribute(view, "#properties", "phx-viewport-top") == "load_previous"
+
+    for _request <- 1..3, do: view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert row_ids(view) == Enum.map(properties, &row_id/1)
+    refute has_element?(view, "#load-previous")
+
+    view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert row_ids(view) == Enum.map(properties, &row_id/1)
+  end
+
+  test "loading more from a jumped window appends the rows after it", %{conn: conn} do
+    properties = numbered_properties_fixture(170, %{})
+    clicked = Enum.at(properties, 80)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    assert row_ids(view) == properties |> Enum.slice(70..119) |> Enum.map(&row_id/1)
 
     view |> element("#load-more") |> render_click()
 
-    assert row_ids(view) ==
-             [row_id(clicked) | properties |> List.delete_at(55) |> Enum.map(&row_id/1)]
+    assert row_ids(view) == properties |> Enum.slice(70..169) |> Enum.map(&row_id/1)
+    refute has_element?(view, "#load-more")
+  end
+
+  test "clicking the point of a row already loaded marks it and reveals it without changing the rows",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(60, %{})
+    clicked = Enum.at(properties, 30)
+    clicked_row_id = row_id(clicked)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
+    assert ids(view, "#properties > [data-selected]") == [row_id(clicked)]
+    refute has_element?(view, "#load-previous")
+    assert_push_event(view, "reveal_row", %{id: ^clicked_row_id})
+    refute_push_event(view, "list_reset", %{})
+  end
+
+  test "clicking the point of a Property outside the map area selects it without touching the list",
+       %{conn: conn} do
+    in_view = property_fixture(%{name: "Alfa Warszawa", latitude: 52.23, longitude: 21.01})
+    outside = property_fixture(%{name: "Beta Wrocław", latitude: 51.11, longitude: 17.03})
+    outside_id = outside.id
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    view |> element("#select-properties-#{in_view.id}") |> render_click()
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => outside.id, "from" => "map"})
+
+    assert row_ids(view) == [row_id(in_view)]
+    refute has_element?(view, "#properties > [data-selected]")
+    assert_push_event(view, "property_selected", %{id: ^outside_id})
+    refute_push_event(view, "reveal_row", %{})
+  end
+
+  test "moving the map after a jump shows the top of the new in-view result", %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{latitude: 52.23, longitude: 21.01})
+    clicked = Enum.at(properties, 80)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
+    refute has_element?(view, "#load-previous")
+    assert has_element?(view, "#load-more")
+  end
+
+  test "a filter change after a jump starts the list from the top", %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{heating: true})
+    clicked = Enum.at(properties, 80)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    view |> form("#filters", filter: %{heating: "true"}) |> render_change()
+
+    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
+    refute has_element?(view, "#load-previous")
+    assert attribute(view, "#properties", "phx-viewport-top") == nil
+    refute has_element?(view, "#properties-#{clicked.id}")
+  end
+
+  test "an address naming a Property far down the list opens the list at its place, in the first and the live render",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{})
+    named = Enum.at(properties, 80)
+    named_row_id = row_id(named)
+    window_ids = properties |> Enum.slice(70..119) |> Enum.map(&row_id/1)
+
+    dead_html = conn |> get(~p"/?nieruchomosc=#{named.id}") |> html_response(200)
+
+    dead_document = LazyHTML.from_document(dead_html)
+
+    assert dead_document |> LazyHTML.query("#properties > div") |> LazyHTML.attribute("id") ==
+             window_ids
+
+    assert dead_document
+           |> LazyHTML.query("#properties > [data-selected]")
+           |> LazyHTML.attribute("id") == [named_row_id]
+
+    {:ok, view, _html} = live(conn, ~p"/?nieruchomosc=#{named.id}")
+
+    assert row_ids(view) == window_ids
+    assert ids(view, "#properties > [data-selected]") == [named_row_id]
+    assert has_element?(view, "#load-previous")
+    assert_push_event(view, "reveal_row", %{id: ^named_row_id})
   end
 
   test "clicking a row selects it without reordering the list", %{conn: conn} do
@@ -1406,6 +1654,287 @@ defmodule AwareRentalWeb.SearchLiveTest do
     view |> element("#select-properties-#{in_view.id}") |> render_click()
 
     assert row_ids(view) == [row_id(in_view)]
+  end
+
+  test "changing only the sort order keeps the map area and lists the Properties in view in the new order",
+       %{conn: conn} do
+    without_rent = property_fixture(%{name: "Alfa Warszawa", latitude: 52.23, longitude: 21.01})
+    property_fixture(%{name: "Beta Wrocław", latitude: 51.11, longitude: 17.03})
+
+    with_rent =
+      property_fixture(%{
+        name: "Gamma Warszawa",
+        latitude: 52.25,
+        longitude: 21.05,
+        base_rent_eur_m2: Decimal.new("3.90")
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    assert_push_event(view, "points_changed", %{})
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    view |> form("#filters", filter: %{sort: "rent"}) |> render_change()
+
+    assert_patch(view, "/?sort=rent")
+    assert results_count(view) == "Wyniki: 2 na mapie (z 3)"
+    assert row_ids(view) == [row_id(with_rent), row_id(without_rent)]
+    assert_push_event(view, "filters_changed", %{})
+    refute_push_event(view, "points_changed", %{})
+  end
+
+  test "Wyczyść clears the selection on the list and the map and refits the map to every match",
+       %{conn: conn} do
+    property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
+    selected = property_fixture(%{name: "Beta Park", voivodeship: :mazowieckie})
+    property_fixture(%{name: "Gamma Park", voivodeship: :dolnoslaskie})
+
+    {:ok, view, _html} = live(conn, ~p"/?woj=mazowieckie")
+    view |> element("#select-properties-#{selected.id}") |> render_click()
+
+    view |> element("#clear-filters") |> render_click()
+
+    assert_patch(view, "/")
+    refute has_element?(view, "#properties > [data-selected]")
+    assert length(row_ids(view)) == 3
+
+    assert_push_event(view, "points_changed", %{
+      url: "/mapa/punkty.json",
+      selected: nil,
+      refit: true
+    })
+
+    assert_push_event(view, "filters_changed", %{})
+  end
+
+  test "Wyczyść after a map move forgets the map area", %{conn: conn} do
+    property_fixture(%{voivodeship: :mazowieckie, latitude: 52.23, longitude: 21.01})
+    property_fixture(%{voivodeship: :dolnoslaskie, latitude: 51.11, longitude: 17.03})
+
+    {:ok, view, _html} = live(conn, ~p"/?woj=mazowieckie")
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    view |> element("#clear-filters") |> render_click()
+
+    assert results_count(view) == "Wyniki: 2"
+    assert length(row_ids(view)) == 2
+  end
+
+  test "Wyczyść with the default filters after a map move and a jump still resets the list, the selection and the map",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{latitude: 52.23, longitude: 21.01})
+    property_fixture(%{name: "Zeta Wrocław", latitude: 51.11, longitude: 17.03})
+    clicked = Enum.at(properties, 80)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => clicked.id, "from" => "map"})
+
+    view |> element("#clear-filters") |> render_click()
+
+    assert results_count(view) == "Wyniki: 121"
+    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
+    refute has_element?(view, "#properties > [data-selected]")
+    refute has_element?(view, "#load-previous")
+
+    assert_push_event(view, "points_changed", %{
+      selected: nil,
+      refit: true,
+      bbox: [17.03, 51.11, 21.01, 52.23]
+    })
+
+    assert_push_event(view, "filters_changed", %{})
+  end
+
+  test "opening the landing page you are on again takes the list back to its top and tells the map nothing",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{voivodeship: :slaskie})
+
+    {:ok, view, _html} = live(conn, ~p"/magazyny/slaskie")
+    assert_push_event(view, "points_changed", %{})
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 80).id, "from" => "map"})
+
+    view |> element("#voivodeship-link-slaskie") |> render_click()
+
+    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
+    assert_push_event(view, "filters_changed", %{})
+    refute_push_event(view, "list_reset", %{})
+    refute_push_event(view, "points_changed", %{})
+  end
+
+  test "Wyniki is announced politely and as a whole when it changes", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert attribute(view, "#results-count", "aria-live") == "polite"
+    assert attribute(view, "#results-count", "aria-atomic") == "true"
+  end
+
+  test "when Pokaż wcześniejsze reaches the start and disappears, focus moves to the first row",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(120, %{})
+    first_select_id = "select-" <> row_id(hd(properties))
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 80).id, "from" => "map"})
+
+    view |> element("#load-previous") |> render_click()
+    refute_push_event(view, "focus_element", %{})
+
+    view |> element("#load-previous") |> render_click()
+
+    refute has_element?(view, "#load-previous")
+    assert_push_event(view, "focus_element", %{id: ^first_select_id})
+  end
+
+  test "reaching the start by scrolling moves no focus", %{conn: conn} do
+    properties = numbered_properties_fixture(70, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 60).id, "from" => "map"})
+
+    view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert row_ids(view) == Enum.map(properties, &row_id/1)
+    refute_push_event(view, "focus_element", %{})
+  end
+
+  test "reaching the end of the list loads automatically up to 200 rows, then only Pokaż kolejne loads more",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(310, %{})
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    for _request <- 1..3, do: view |> element("#properties") |> render_hook("load_more", %{})
+
+    assert row_ids(view) == properties |> Enum.take(200) |> Enum.map(&row_id/1)
+    assert text(view, "#loaded-count") == "Pokazano 200 z 310"
+
+    view |> element("#properties") |> render_hook("load_more", %{})
+
+    assert length(row_ids(view)) == 200
+    assert text(view, "#load-more") == "Pokaż kolejne 50"
+
+    view |> element("#load-more") |> render_click()
+
+    assert row_ids(view) == properties |> Enum.take(250) |> Enum.map(&row_id/1)
+    assert text(view, "#loaded-count") == "Pokazano 250 z 310"
+
+    view |> element("#load-more") |> render_click()
+
+    assert text(view, "#load-more") == "Pokaż kolejne 10"
+
+    view |> element("#load-more") |> render_click()
+
+    assert row_ids(view) == Enum.map(properties, &row_id/1)
+    refute has_element?(view, "#loaded-count")
+    refute has_element?(view, "#load-more")
+  end
+
+  test "reaching the top of a jumped list loads automatically up to 200 rows, then only Pokaż wcześniejsze loads more",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(310, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 300).id, "from" => "map"})
+
+    assert row_ids(view) == properties |> Enum.slice(290..309) |> Enum.map(&row_id/1)
+
+    for _request <- 1..4,
+        do: view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert row_ids(view) == properties |> Enum.slice(90..309) |> Enum.map(&row_id/1)
+
+    view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert row_ids(view) == properties |> Enum.slice(90..309) |> Enum.map(&row_id/1)
+
+    view |> element("#load-previous") |> render_click()
+
+    assert row_ids(view) == properties |> Enum.slice(40..309) |> Enum.map(&row_id/1)
+  end
+
+  test "a window that does not start at the first row says which rows it shows", %{conn: conn} do
+    properties = numbered_properties_fixture(310, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 100).id, "from" => "map"})
+
+    assert text(view, "#loaded-count") == "Pokazano 91–140 z 310"
+  end
+
+  test "with a map area the loaded count is out of the Properties in view", %{conn: conn} do
+    numbered_properties_fixture(60, %{latitude: 52.23, longitude: 21.01})
+    numbered_properties_fixture(10, %{latitude: 51.11, longitude: 17.03})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    assert text(view, "#loaded-count") == "Pokazano 50 z 70"
+
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+
+    assert text(view, "#loaded-count") == "Pokazano 50 z 60"
+  end
+
+  test "the loaded count is not shown when every row is loaded", %{conn: conn} do
+    numbered_properties_fixture(30, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert length(row_ids(view)) == 30
+    refute has_element?(view, "#loaded-count")
+  end
+
+  test "with one row left the button offers to show that one", %{conn: conn} do
+    numbered_properties_fixture(51, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert text(view, "#loaded-count") == "Pokazano 50 z 51"
+    assert text(view, "#load-more") == "Pokaż kolejne 1"
+  end
+
+  test "a map move, a filter change and a jump each give automatic loading a fresh allowance",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(310, %{latitude: 52.23, longitude: 21.01})
+    {:ok, view, _html} = live(conn, ~p"/")
+    load_more = fn -> view |> element("#properties") |> render_hook("load_more", %{}) end
+
+    for _request <- 1..3, do: load_more.()
+    view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
+    load_more.()
+
+    assert length(row_ids(view)) == 100
+
+    for _request <- 1..2, do: load_more.()
+    view |> form("#filters", filter: %{sort: "area"}) |> render_change()
+    load_more.()
+
+    assert length(row_ids(view)) == 100
+
+    for _request <- 1..2, do: load_more.()
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => Enum.at(properties, 300).id, "from" => "map"})
+
+    view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert length(row_ids(view)) == 70
   end
 
   defp numbered_properties_fixture(count, attrs) do

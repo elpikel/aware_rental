@@ -38,6 +38,14 @@ config :phoenix_live_view,
 # at the `config/runtime.exs`.
 config :aware_rental, AwareRental.Mailer, adapter: Swoosh.Adapters.Local
 
+config :aware_rental, Oban,
+  repo: AwareRental.Repo,
+  queues: [mailers: 5, matching: 2],
+  plugins: [
+    {Oban.Plugins.Pruner, max_age: 7 * 24 * 60 * 60},
+    {Oban.Plugins.Lifeline, rescue_after: :timer.minutes(30)}
+  ]
+
 config :aware_rental, :mail_from, "kontakt@awarerental.example"
 
 config :aware_rental, :team_email, "zespol@awarerental.example"

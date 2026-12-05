@@ -1,13 +1,17 @@
 defmodule AwareRentalWeb.SpaceRequestLiveTest do
   use AwareRentalWeb.ConnCase, async: true
+  use Oban.Testing, repo: AwareRental.Repo
 
   import AwareRental.AccountsFixtures, only: [user_fixture: 1]
   import AwareRental.PropertiesFixtures
   import Phoenix.LiveViewTest
   import Swoosh.TestAssertions
 
+  alias AwareRental.Inquiries.Inquiry
   alias AwareRental.Repo
   alias AwareRental.SpaceRequests.SpaceRequest
+  alias AwareRental.Workers.DeliverSpaceRequestCopy
+  alias AwareRental.Workers.MatchSpaceRequest
 
   @nbsp " "
 
@@ -220,11 +224,33 @@ defmodule AwareRentalWeb.SpaceRequestLiveTest do
     assert attribute(view, "#sent-back-to-map", "href") ==
              "/?chlodnia=true&woj=mazowieckie"
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       to: [{"", "anna@firma.pl"}],
       cc: [{"", "doradca@cbre.pl"}],
       subject: "Twoje zapotrzebowanie na AwareRental"
     )
+  end
+
+  test "the form shows the sent state at once, with the matching and the Tenant's copy only enqueued",
+       %{conn: conn} do
+    owner = owner_fixture()
+    user_fixture(%{owner: owner})
+    property_fixture(%{owner: owner, voivodeship: :lodzkie, available_area_m2: 6_000})
+
+    {:ok, view, _html} = live(conn, ~p"/zapotrzebowanie")
+
+    view
+    |> form("#space-request-form", space_request: tenant_form_values(%{voivodeship: "lodzkie"}))
+    |> render_submit()
+
+    assert has_element?(view, "#space-request-sent[role='status']")
+    [%SpaceRequest{id: space_request_id}] = Repo.all(SpaceRequest)
+    assert_enqueued(worker: MatchSpaceRequest, args: %{space_request_id: space_request_id})
+    assert_enqueued(worker: DeliverSpaceRequestCopy, args: %{space_request_id: space_request_id})
+    assert Repo.all(Inquiry) == []
+    assert_no_email_sent()
   end
 
   test "a sent Space Request reaches the matching Owner's panel as an Inquiry from Zapotrzebowanie",
@@ -250,6 +276,9 @@ defmodule AwareRentalWeb.SpaceRequestLiveTest do
         tenant_form_values(%{voivodeship: "lodzkie", other_requirements: "Plac manewrowy"})
     )
     |> render_submit()
+
+    Oban.drain_queue(queue: :matching)
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(subject: "Twoje zapotrzebowanie na AwareRental")
     assert_email_sent(to: [{"", owner_user.email}], subject: "Nowe zapytanie: Park Łódź")

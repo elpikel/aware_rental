@@ -15,10 +15,14 @@ config :aware_rental, AwareRentalWeb.Endpoint,
   force_ssl: [
     rewrite_on: [:x_forwarded_proto],
     exclude: [
-      # paths: ["/health"],
+      paths: ["/up"],
       hosts: ["localhost", "127.0.0.1"]
     ]
   ]
+
+# The team's registration email shows the release's approval script
+# (rel/overlays/bin/approve_owner) instead of the Mix task.
+config :aware_rental, :approve_owner_command, "/app/bin/approve_owner"
 
 # Configure Swoosh API Client
 config :swoosh, api_client: Swoosh.ApiClient.Req

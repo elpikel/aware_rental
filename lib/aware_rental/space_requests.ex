@@ -3,16 +3,15 @@ defmodule AwareRental.SpaceRequests do
 
   import Ecto.Query
 
-  require Logger
-
-  alias AwareRental.Inquiries
-  alias AwareRental.Mailer
+  alias AwareRental.Jobs
   alias AwareRental.MoveIn
   alias AwareRental.Properties.Filter
   alias AwareRental.Repo
   alias AwareRental.SpaceRequests.Notifier
   alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRental.Voivodeships
+  alias AwareRental.Workers.DeliverSpaceRequestCopy
+  alias AwareRental.Workers.MatchSpaceRequest
 
   @periods [:days_30, :days_90, :months_12]
   @default_period :days_30
@@ -37,11 +36,26 @@ defmodule AwareRental.SpaceRequests do
     SpaceRequest.changeset(space_request, attrs)
   end
 
-  def create_space_request(attrs, %{panel_url: _panel_url} = options) do
-    with {:ok, space_request} <- %SpaceRequest{} |> SpaceRequest.changeset(attrs) |> Repo.insert() do
-      send_copy_to_tenant(space_request)
-      Inquiries.create_for_space_request(space_request, options)
-      {:ok, space_request}
+  def create_space_request(attrs, %{panel_url: panel_url}) do
+    Repo.transact(fn ->
+      with {:ok, space_request} <-
+             %SpaceRequest{} |> SpaceRequest.changeset(attrs) |> Repo.insert(),
+           {:ok, _jobs} <-
+             Jobs.insert_each([
+               DeliverSpaceRequestCopy.job(%{space_request_id: space_request.id}),
+               MatchSpaceRequest.job(%{space_request_id: space_request.id, panel_url: panel_url})
+             ]) do
+        {:ok, space_request}
+      end
+    end)
+  end
+
+  def get_space_request(space_request_id), do: Repo.get(SpaceRequest, space_request_id)
+
+  def deliver_copy(space_request_id) do
+    case get_space_request(space_request_id) do
+      %SpaceRequest{} = space_request -> Notifier.deliver_copy(space_request)
+      nil -> {:error, :not_found}
     end
   end
 
@@ -182,16 +196,4 @@ defmodule AwareRental.SpaceRequests do
 
   defp put_percent(%{count: count} = row, total),
     do: Map.put(row, :percent, div(count * 200 + total, total * 2))
-
-  defp send_copy_to_tenant(%SpaceRequest{} = space_request) do
-    case Notifier.deliver_copy(space_request) do
-      {:ok, _delivery} ->
-        :ok
-
-      {:error, reason} ->
-        Logger.error(
-          "Space Request #{space_request.id} copy email was not delivered: #{Mailer.failure_type(reason)}"
-        )
-    end
-  end
 end

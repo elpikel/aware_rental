@@ -12,6 +12,7 @@ defmodule AwareRental.Accounts do
   alias AwareRental.Mailer
   alias AwareRental.Owners.Owner
   alias AwareRental.Repo
+  alias AwareRental.Workers.DeliverTeamEmail
 
   require Logger
 
@@ -22,27 +23,44 @@ defmodule AwareRental.Accounts do
   def register_owner_user(attrs) do
     with {:ok, registration} <- validate_registration(attrs) do
       case insert_owner_user(registration) do
-        {:ok, %User{} = user} ->
-          registration
-          |> TeamNotifier.deliver_owner_registration()
-          |> log_undelivered("User #{user.id} registration team email")
-
-        {:error, %Ecto.Changeset{errors: [email: _taken]}} ->
-          :ok
+        {:ok, %User{}} -> {:ok, :accepted}
+        {:error, %Ecto.Changeset{errors: [email: _taken]}} -> {:ok, :accepted}
+        {:error, reason} -> {:error, reason}
       end
-
-      {:ok, :accepted}
     end
   end
 
   def create_call_request(attrs) do
-    with {:ok, registration} <- validate_registration(attrs),
-         {:ok, call_request} <- registration |> CallRequest.from_registration() |> Repo.insert() do
-      call_request
-      |> TeamNotifier.deliver_call_request()
-      |> log_undelivered("Call request #{call_request.id} team email")
+    with {:ok, registration} <- validate_registration(attrs) do
+      Repo.transact(fn ->
+        with {:ok, call_request} <-
+               registration |> CallRequest.from_registration() |> Repo.insert(),
+             {:ok, _job} <-
+               Oban.insert(
+                 DeliverTeamEmail.job(%{email: :call_request, call_request_id: call_request.id})
+               ) do
+          {:ok, call_request}
+        end
+      end)
+    end
+  end
 
-      {:ok, call_request}
+  def deliver_team_email(%{email: :owner_registration, user_id: user_id}) do
+    User
+    |> from(as: :user)
+    |> where([user: user], user.id == ^user_id)
+    |> preload(:owner)
+    |> Repo.one()
+    |> case do
+      %User{} = user -> TeamNotifier.deliver_owner_registration(user)
+      nil -> {:error, :not_found}
+    end
+  end
+
+  def deliver_team_email(%{email: :call_request, call_request_id: call_request_id}) do
+    case Repo.get(CallRequest, call_request_id) do
+      %CallRequest{} = call_request -> TeamNotifier.deliver_call_request(call_request)
+      nil -> {:error, :not_found}
     end
   end
 
@@ -50,14 +68,20 @@ defmodule AwareRental.Accounts do
     Repo.get_by(User, email: email)
   end
 
-  def list_owner_user_emails(owner_id) when is_integer(owner_id) do
-    User
-    |> from(as: :user)
-    |> where([user: user], user.owner_id == ^owner_id)
-    |> where([user: user], not is_nil(user.approved_at))
+  def list_owner_user_ids(owner_id) when is_integer(owner_id) do
+    owner_id
+    |> approved_owner_users_query()
     |> order_by([user: user], asc: user.id)
-    |> select([user: user], user.email)
+    |> select([user: user], user.id)
     |> Repo.all()
+  end
+
+  def get_owner_user_email(owner_id, user_id) when is_integer(owner_id) do
+    owner_id
+    |> approved_owner_users_query()
+    |> where([user: user], user.id == ^user_id)
+    |> select([user: user], user.email)
+    |> Repo.one()
   end
 
   def approve_user(%User{approved_at: nil} = user, set_password_url_fun) do
@@ -162,12 +186,20 @@ defmodule AwareRental.Accounts do
   defp insert_owner_user(%OwnerRegistration{} = registration) do
     Repo.transact(fn ->
       with {:ok, owner} <-
-             %Owner{} |> Owner.changeset(%{name: registration.company}) |> Repo.insert() do
-        registration
-        |> User.registration_changeset(owner)
-        |> Repo.insert()
+             %Owner{} |> Owner.changeset(%{name: registration.company}) |> Repo.insert(),
+           {:ok, user} <- registration |> User.registration_changeset(owner) |> Repo.insert(),
+           {:ok, _job} <-
+             Oban.insert(DeliverTeamEmail.job(%{email: :owner_registration, user_id: user.id})) do
+        {:ok, user}
       end
     end)
+  end
+
+  defp approved_owner_users_query(owner_id) do
+    User
+    |> from(as: :user)
+    |> where([user: user], user.owner_id == ^owner_id)
+    |> where([user: user], not is_nil(user.approved_at))
   end
 
   defp deliver_approval_link(%User{} = user, set_password_url_fun, outcome) do

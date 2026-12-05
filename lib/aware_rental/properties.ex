@@ -20,14 +20,14 @@ defmodule AwareRental.Properties do
 
   @max_map_points 20_000
 
+  @bigint_range -9_223_372_036_854_775_808..9_223_372_036_854_775_807
+
   def list_properties(%Filter{} = filter, %{limit: limit, offset: offset} = page)
       when is_integer(limit) and limit > 0 and is_integer(offset) and offset >= 0 do
     filter
     |> matching_query(today(page))
     |> where_inside(Map.get(page, :bounds))
-    |> order_first(Map.get(page, :first_id))
-    |> order_by_sort(filter.sort)
-    |> order_by([property: property], asc: property.id)
+    |> order_by(^result_order(filter.sort))
     |> limit(^limit)
     |> offset(^offset)
     |> Repo.all()
@@ -38,6 +38,34 @@ defmodule AwareRental.Properties do
     |> matching_query(today(options))
     |> where_inside(Map.get(options, :bounds))
     |> Repo.aggregate(:count)
+  end
+
+  def matches?(%Filter{} = filter, %{} = options, property_id)
+      when is_integer(property_id) and property_id in @bigint_range do
+    filter
+    |> matching_query(today(options))
+    |> where([property: property], property.id == ^property_id)
+    |> Repo.exists?()
+  end
+
+  def position_of(%Filter{} = filter, %{} = options, property_id)
+      when is_integer(property_id) and property_id in @bigint_range do
+    ranked =
+      filter
+      |> matching_query(today(options))
+      |> where_inside(Map.get(options, :bounds))
+      |> windows([], result_order: [order_by: ^result_order(filter.sort)])
+      |> select([property: property], %{
+        id: property.id,
+        row_number: over(row_number(), :result_order)
+      })
+
+    ranked
+    |> subquery()
+    |> from(as: :ranked)
+    |> where([ranked: ranked], ranked.id == ^property_id)
+    |> select([ranked: ranked], ranked.row_number - 1)
+    |> Repo.one()
   end
 
   def list_map_points(%Filter{} = filter, today \\ Date.utc_today()) do
@@ -70,8 +98,6 @@ defmodule AwareRental.Properties do
       bounding_box -> bounding_box
     end
   end
-
-  @bigint_range -9_223_372_036_854_775_808..9_223_372_036_854_775_807
 
   def get_property!(id) do
     id
@@ -111,9 +137,26 @@ defmodule AwareRental.Properties do
 
   def list_owner_properties(%Scope{} = scope) do
     scope
-    |> owner_properties_by_name_query()
+    |> owner_properties_units_first_query()
     |> preload([:units, :photos])
     |> Repo.all()
+  end
+
+  def list_owner_properties(%Scope{} = scope, %{limit: limit, offset: offset})
+      when is_integer(limit) and limit > 0 and is_integer(offset) and offset >= 0 do
+    scope
+    |> owner_properties_units_first_query()
+    |> limit(^limit)
+    |> offset(^offset)
+    |> preload([:units, :photos])
+    |> Repo.all()
+  end
+
+  def count_owner_properties(%Scope{} = scope) do
+    scope
+    |> owner_properties_query()
+    |> select([property: property], count(property.id))
+    |> Repo.one!()
   end
 
   def list_owner_properties_without_rent(%Scope{} = scope) do
@@ -126,10 +169,27 @@ defmodule AwareRental.Properties do
 
   def list_owner_offers(%Scope{} = scope, status \\ nil) when is_atom(status) do
     scope
-    |> owner_properties_by_name_query()
+    |> owner_offers_query(status)
+    |> Repo.all()
+  end
+
+  def list_owner_offers(%Scope{} = scope, status, %{limit: limit, offset: offset})
+      when is_atom(status) and is_integer(limit) and limit > 0 and is_integer(offset) and
+             offset >= 0 do
+    scope
+    |> owner_offers_query(status)
+    |> limit(^limit)
+    |> offset(^offset)
+    |> Repo.all()
+  end
+
+  def count_owner_offers(%Scope{} = scope, status) when is_atom(status) do
+    scope
+    |> owner_properties_query()
     |> where_published()
     |> where_status(status)
-    |> Repo.all()
+    |> select([property: property], count(property.id))
+    |> Repo.one!()
   end
 
   def best_matches_for(%{voivodeship: voivodeship, area_min_m2: area_min_m2})
@@ -392,6 +452,28 @@ defmodule AwareRental.Properties do
     |> where([property: property], property.owner_id == ^owner_id)
   end
 
+  defp owner_properties_units_first_query(%Scope{} = scope) do
+    property_units =
+      Unit
+      |> from(as: :unit)
+      |> where([unit: unit], unit.property_id == parent_as(:property).id)
+
+    scope
+    |> owner_properties_query()
+    |> order_by([property: property],
+      desc: exists(subquery(property_units)),
+      asc: property.name,
+      asc: property.id
+    )
+  end
+
+  defp owner_offers_query(%Scope{} = scope, status) do
+    scope
+    |> owner_properties_by_name_query()
+    |> where_published()
+    |> where_status(status)
+  end
+
   defp owner_properties_by_name_query(%Scope{} = scope) do
     scope
     |> owner_properties_query()
@@ -473,12 +555,6 @@ defmodule AwareRental.Properties do
         property.latitude >= ^area.south and property.latitude <= ^area.north
     )
   end
-
-  defp order_first(query, first_id) when is_integer(first_id) and first_id in @bigint_range do
-    order_by(query, [property: property], desc: property.id == ^first_id)
-  end
-
-  defp order_first(query, nil), do: query
 
   defp availability_stale_after_days,
     do: Application.fetch_env!(:aware_rental, :availability_stale_after_days)
@@ -783,44 +859,53 @@ defmodule AwareRental.Properties do
     where(query, [property: property], not is_nil(property.base_rent_eur_m2))
   end
 
-  defp order_by_sort(query, :match) do
-    query
-    |> order_by_voivodeship()
-    |> order_by([property: property], asc: property.name)
+  defp result_order(sort) do
+    sort_order(sort) ++ [asc: dynamic([property: property], property.id)]
   end
 
-  defp order_by_sort(query, :rent) do
-    order_by(query, [property: property],
-      asc_nulls_last: property.base_rent_eur_m2,
-      asc: property.name
-    )
+  defp sort_order(:match) do
+    [
+      asc: voivodeship_position(),
+      asc: dynamic([property: property], property.name)
+    ]
   end
 
-  defp order_by_sort(query, :area) do
-    order_by(query, [property: property],
-      desc: coalesce(property.available_area_m2, property.total_area_m2),
-      asc: property.name
-    )
+  defp sort_order(:rent) do
+    [
+      asc_nulls_last: dynamic([property: property], property.base_rent_eur_m2),
+      asc: dynamic([property: property], property.name)
+    ]
   end
 
-  defp order_by_sort(query, :date) do
-    order_by(query, [property: property],
-      desc: property.status == ^:available,
-      asc_nulls_last: property.completion_date,
-      asc: property.name
-    )
+  defp sort_order(:area) do
+    [
+      desc:
+        dynamic(
+          [property: property],
+          coalesce(property.available_area_m2, property.total_area_m2)
+        ),
+      asc: dynamic([property: property], property.name)
+    ]
   end
 
-  defp order_by_voivodeship(query) do
+  defp sort_order(:date) do
+    [
+      desc: dynamic([property: property], property.status == ^:available),
+      asc_nulls_last: dynamic([property: property], property.completion_date),
+      asc: dynamic([property: property], property.name)
+    ]
+  end
+
+  defp voivodeship_position do
     voivodeship_order = Ecto.Enum.dump_values(Property, :voivodeship)
 
-    order_by(query, [property: property],
-      asc:
-        fragment(
-          "array_position(?::varchar[], ?::varchar)",
-          type(^voivodeship_order, {:array, :string}),
-          property.voivodeship
-        )
+    dynamic(
+      [property: property],
+      fragment(
+        "array_position(?::varchar[], ?::varchar)",
+        type(^voivodeship_order, {:array, :string}),
+        property.voivodeship
+      )
     )
   end
 end

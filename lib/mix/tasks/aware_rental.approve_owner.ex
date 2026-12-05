@@ -7,54 +7,24 @@ defmodule Mix.Tasks.AwareRental.ApproveOwner do
       mix aware_rental.approve_owner anna@firma.pl
 
   An already approved user without a password gets a fresh link; one who has set a
-  password is left as is.
+  password is left as is. A release runs the same approval with `bin/approve_owner EMAIL`
+  (`AwareRental.Release.approve_owner/1`).
   """
   use Mix.Task
-  use AwareRentalWeb, :verified_routes
 
-  alias AwareRental.Accounts
-  alias AwareRental.Accounts.User
+  alias AwareRental.Release
 
   @requirements ["app.start"]
 
   @impl Mix.Task
   def run([email]) do
-    case Accounts.get_user_by_email(email) do
-      %User{} = user ->
-        user
-        |> Accounts.approve_user(&url(~p"/haslo/#{&1}"))
-        |> report(email)
-
-      nil ->
-        Mix.raise("Nie ma użytkownika z adresem #{email} (no user with this email).")
+    case Release.run_owner_approval(email) do
+      {:ok, message} -> Mix.shell().info(message)
+      {:error, message} -> Mix.raise(message)
     end
   end
 
   def run(_arguments) do
     Mix.raise("Użycie (usage): mix aware_rental.approve_owner EMAIL")
-  end
-
-  defp report({:ok, :approved}, email) do
-    Mix.shell().info(
-      "Zatwierdzono #{email}; wysłano link do ustawienia hasła (approved, link sent)."
-    )
-  end
-
-  defp report({:ok, :link_resent}, email) do
-    Mix.shell().info(
-      "#{email} był już zatwierdzony; wysłano nowy link do ustawienia hasła (already approved, new link sent)."
-    )
-  end
-
-  defp report({:ok, :already_active}, email) do
-    Mix.shell().info(
-      "#{email} jest już zatwierdzony i ma hasło; nic nie zmieniono (already active, nothing changed)."
-    )
-  end
-
-  defp report({:error, :link_not_delivered}, email) do
-    Mix.raise(
-      "Zatwierdzono #{email}, ale e-mail z linkiem nie został wysłany; uruchom polecenie ponownie (approved, email not delivered; run again)."
-    )
   end
 end

@@ -842,6 +842,352 @@ defmodule AwareRentalWeb.Panel.PropertyFormLiveTest do
     assert Repo.reload!(foreign_photo).id == foreign_photo.id
   end
 
+  test "the location step has four pairs of Miejsce and Odległość inputs with their maximum lengths",
+       %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@new_path)
+
+    assert text(view, "#step-1 #distances h3") == "Odległości"
+
+    assert ids(view, "#step-1 #distance-rows > div") ==
+             ["distance-row-0", "distance-row-1", "distance-row-2", "distance-row-3"]
+
+    assert text(view, "label[for='property_distances_0_place']") == "Miejsce"
+    assert text(view, "label[for='property_distances_0_distance']") == "Odległość"
+    assert attribute(view, "#property_distances_3_place", "maxlength") == "80"
+    assert attribute(view, "#property_distances_3_distance", "maxlength") == "20"
+  end
+
+  test "distances typed in the location step are saved with the draft, blank pairs left out, and shown again",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    view
+    |> form("#property-form",
+      property: %{
+        name: "Park Pruszków",
+        distances: %{
+          "0" => %{place: "Autostrada A2, węzeł Pruszków", distance: "1,5 km"},
+          "2" => %{place: "Lotnisko Chopina", distance: "19 km"}
+        }
+      }
+    )
+    |> render_submit()
+
+    assert [%Property{distances: distances}] = owner_properties(owner)
+
+    assert Enum.map(distances, &{&1.place, &1.distance}) == [
+             {"Autostrada A2, węzeł Pruszków", "1,5 km"},
+             {"Lotnisko Chopina", "19 km"}
+           ]
+
+    assert attribute(view, "#property_distances_0_place", "value") ==
+             "Autostrada A2, węzeł Pruszków"
+
+    assert attribute(view, "#property_distances_1_distance", "value") == "19 km"
+    assert attribute(view, "#property_distances_2_place", "value") == nil
+    assert ids(view, "#distance-rows > div") |> length() == 4
+  end
+
+  test "editing a Property shows its distances, and clearing a pair removes that distance",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property =
+      property_fixture(%{
+        owner: owner,
+        distances: [
+          %{place: "Centrum Warszawy", distance: "22 km"},
+          %{place: "Kolej", distance: "Stacja w pobliżu"}
+        ]
+      })
+
+    {:ok, view, _html} =
+      conn
+      |> log_in_user(user_fixture(%{owner: owner}))
+      |> live(~p"/panel/nieruchomosci/#{property.id}/edytuj")
+
+    assert attribute(view, "#property_distances_0_place", "value") == "Centrum Warszawy"
+    assert attribute(view, "#property_distances_0_distance", "value") == "22 km"
+    assert attribute(view, "#property_distances_1_place", "value") == "Kolej"
+    assert attribute(view, "#property_distances_1_distance", "value") == "Stacja w pobliżu"
+
+    view
+    |> form("#property-form",
+      property: %{distances: %{"0" => %{place: "", distance: ""}}}
+    )
+    |> render_submit()
+
+    assert [%{place: "Kolej", distance: "Stacja w pobliżu"}] = Repo.reload!(property).distances
+  end
+
+  test "a half-filled distance pair shows Uzupełnij to pole at the empty input while typing",
+       %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@new_path)
+
+    view
+    |> form("#property-form",
+      property: %{
+        distances: %{
+          "0" => %{place: "Centrum Warszawy", distance: ""},
+          "1" => %{place: "", distance: "19 km"}
+        }
+      }
+    )
+    |> render_change()
+
+    assert field_error(view, "property_distances_0_distance") == "Uzupełnij to pole"
+    assert field_error(view, "property_distances_1_place") == "Uzupełnij to pole"
+    refute has_element?(view, "#property_distances_0_place-error")
+  end
+
+  test "a distance too long or with control characters is refused on step 1 and nothing is stored",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    view |> element("#step-button-5") |> render_click()
+
+    view
+    |> element("#property-form")
+    |> render_submit(%{
+      "property" => %{
+        "name" => "Park",
+        "distances" => %{
+          "0" => %{"place" => String.duplicate("a", 81), "distance" => "1 km"},
+          "1" => %{"place" => "Lotnisko", "distance" => "19\u0007 km"}
+        }
+      }
+    })
+
+    assert visible_step(view) == "step-1"
+    assert field_error(view, "property_distances_0_place") == "Najwyżej 80 znaków"
+    assert field_error(view, "property_distances_1_distance") == "Usuń niedozwolone znaki"
+    assert owner_properties(owner) == []
+  end
+
+  test "a fifth distance pair sent with the form is refused and nothing is stored", %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    distances =
+      Map.new(0..4, fn index ->
+        {Integer.to_string(index), %{"place" => "Miejsce #{index}", "distance" => "#{index} km"}}
+      end)
+
+    view
+    |> element("#property-form")
+    |> render_submit(%{"property" => %{"name" => "Park", "distances" => distances}})
+
+    assert visible_step(view) == "step-1"
+    assert text(view, "#distances [data-role='distances-error']") == "Najwyżej 4 odległości"
+    assert owner_properties(owner) == []
+  end
+
+  test "the form has eight building rows on step 2, office fit-out and intended use on step 4 and the headline on step 5",
+       %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@new_path)
+
+    assert text(view, "#step-2 #buildings h3") == "Budynki"
+    assert ids(view, "#step-2 #building-rows > div") == Enum.map(0..7, &"building-row-#{&1}")
+    assert text(view, "label[for='property_buildings_0_name']") == "Nazwa budynku"
+    assert text(view, "label[for='property_buildings_0_area_m2']") == "Powierzchnia (m²)"
+    assert attribute(view, "#property_buildings_7_name", "maxlength") == "40"
+    assert attribute(view, "#property_buildings_7_area_m2", "type") == "number"
+    assert text(view, "#step-4 label[for='property_office_fit_out']") == "Biura (aranżacja)"
+    assert attribute(view, "#property_office_fit_out", "maxlength") == "80"
+    assert text(view, "#step-4 label[for='property_intended_use']") == "Przeznaczenie"
+    assert attribute(view, "#property_intended_use", "maxlength") == "80"
+    assert text(view, "#step-5 label[for='property_headline']") == "Nagłówek opisu"
+    assert attribute(view, "#property_headline", "maxlength") == "90"
+  end
+
+  test "headline, buildings, office fit-out and intended use are saved with the draft and shown again",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    view
+    |> form("#property-form",
+      property: %{
+        name: "Park Pruszków",
+        headline: "Blisko Warszawy, przy drodze do reszty kraju",
+        office_fit_out: "Aranżacja pod najemcę",
+        intended_use: "Magazyn, lekka produkcja",
+        buildings: %{
+          "0" => %{name: "Budynek A", area_m2: "33700"},
+          "3" => %{name: "Budynek B", area_m2: "13051"}
+        }
+      }
+    )
+    |> render_submit()
+
+    assert [
+             %Property{
+               headline: "Blisko Warszawy, przy drodze do reszty kraju",
+               office_fit_out: "Aranżacja pod najemcę",
+               intended_use: "Magazyn, lekka produkcja",
+               buildings: buildings
+             }
+           ] = owner_properties(owner)
+
+    assert Enum.map(buildings, &{&1.name, &1.area_m2}) == [
+             {"Budynek A", 33_700},
+             {"Budynek B", 13_051}
+           ]
+
+    assert attribute(view, "#property_headline", "value") ==
+             "Blisko Warszawy, przy drodze do reszty kraju"
+
+    assert attribute(view, "#property_buildings_1_name", "value") == "Budynek B"
+    assert attribute(view, "#property_buildings_1_area_m2", "value") == "13051"
+    assert attribute(view, "#property_buildings_2_name", "value") == nil
+    assert attribute(view, "#property_office_fit_out", "value") == "Aranżacja pod najemcę"
+    assert attribute(view, "#property_intended_use", "value") == "Magazyn, lekka produkcja"
+  end
+
+  test "editing a Property shows its buildings and texts, and clearing them removes them",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property =
+      property_fixture(%{
+        owner: owner,
+        headline: "Przy A2",
+        office_fit_out: "Aranżacja pod najemcę",
+        intended_use: "Magazyn",
+        buildings: [%{name: "Budynek A", area_m2: 10_000}, %{name: "Budynek B", area_m2: 2_000}]
+      })
+
+    {:ok, view, _html} =
+      conn
+      |> log_in_user(user_fixture(%{owner: owner}))
+      |> live(~p"/panel/nieruchomosci/#{property.id}/edytuj")
+
+    assert attribute(view, "#property_buildings_0_name", "value") == "Budynek A"
+    assert attribute(view, "#property_buildings_0_area_m2", "value") == "10000"
+    assert attribute(view, "#property_buildings_1_name", "value") == "Budynek B"
+    assert attribute(view, "#property_headline", "value") == "Przy A2"
+
+    view
+    |> form("#property-form",
+      property: %{
+        headline: "",
+        office_fit_out: "",
+        intended_use: "",
+        buildings: %{"0" => %{name: "", area_m2: ""}}
+      }
+    )
+    |> render_submit()
+
+    assert %Property{
+             headline: nil,
+             office_fit_out: nil,
+             intended_use: nil,
+             buildings: [%{name: "Budynek B", area_m2: 2_000}]
+           } = Repo.reload!(property)
+  end
+
+  test "a half-filled building or an area of zero, below zero or not a number is refused on step 2",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    view |> element("#step-button-5") |> render_click()
+
+    view
+    |> form("#property-form",
+      property: %{
+        name: "Park",
+        buildings: %{
+          "0" => %{name: "Budynek A", area_m2: ""},
+          "1" => %{name: "", area_m2: "1000"},
+          "2" => %{name: "Budynek C", area_m2: "0"},
+          "3" => %{name: "Budynek D", area_m2: "-5"}
+        }
+      }
+    )
+    |> render_submit()
+
+    assert visible_step(view) == "step-2"
+    assert field_error(view, "property_buildings_0_area_m2") == "Uzupełnij to pole"
+    assert field_error(view, "property_buildings_1_name") == "Uzupełnij to pole"
+
+    assert field_error(view, "property_buildings_2_area_m2") ==
+             "Podaj powierzchnię większą od zera"
+
+    assert field_error(view, "property_buildings_3_area_m2") ==
+             "Podaj powierzchnię większą od zera"
+
+    assert owner_properties(owner) == []
+
+    view
+    |> element("#property-form")
+    |> render_submit(%{
+      "property" => %{
+        "name" => "Park",
+        "buildings" => %{"0" => %{"name" => "Budynek A", "area_m2" => "dużo"}}
+      }
+    })
+
+    assert field_error(view, "property_buildings_0_area_m2") == "Nieprawidłowa wartość"
+    assert owner_properties(owner) == []
+  end
+
+  test "texts too long or with control characters are refused at their fields and nothing is stored",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    view
+    |> element("#property-form")
+    |> render_submit(%{
+      "property" => %{
+        "name" => "Park",
+        "headline" => String.duplicate("a", 91),
+        "office_fit_out" => "Biura\u0007",
+        "intended_use" => String.duplicate("a", 81),
+        "buildings" => %{"0" => %{"name" => String.duplicate("a", 41), "area_m2" => "100"}}
+      }
+    })
+
+    assert visible_step(view) == "step-2"
+    assert field_error(view, "property_buildings_0_name") == "Najwyżej 40 znaków"
+    assert field_error(view, "property_headline") == "Najwyżej 90 znaków"
+    assert field_error(view, "property_office_fit_out") == "Usuń niedozwolone znaki"
+    assert field_error(view, "property_intended_use") == "Najwyżej 80 znaków"
+    assert owner_properties(owner) == []
+  end
+
+  test "a ninth building or a crafted list of fifty building pairs is refused and nothing is stored",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@new_path)
+
+    for count <- [9, 50] do
+      buildings =
+        Map.new(1..count, fn index ->
+          {Integer.to_string(index), %{"name" => "Budynek #{index}", "area_m2" => "1000"}}
+        end)
+
+      view
+      |> element("#property-form")
+      |> render_submit(%{"property" => %{"name" => "Park", "buildings" => buildings}})
+
+      assert visible_step(view) == "step-2"
+      assert text(view, "#buildings [data-role='buildings-error']") == "Najwyżej 8 budynków"
+    end
+
+    assert owner_properties(owner) == []
+  end
+
   defp basics_without_location do
     %{
       name: "Park Opole",

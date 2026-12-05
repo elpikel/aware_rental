@@ -44,6 +44,8 @@ defmodule AwareRentalWeb.Controllers.Panel.InquiriesExport.ShowTest do
         panel_options()
       )
 
+    Oban.drain_queue(queue: :matching)
+
     hidden = Repo.get_by!(AwareRental.Inquiries.Inquiry, kind: :space_request)
     hidden |> Ecto.Changeset.change(inserted_at: ~U[2026-12-01 09:00:00Z]) |> Repo.update!()
 
@@ -82,6 +84,8 @@ defmodule AwareRentalWeb.Controllers.Panel.InquiriesExport.ShowTest do
         }),
         panel_options()
       )
+
+    Oban.drain_queue(queue: :matching)
 
     [_header, row] =
       conn
@@ -127,6 +131,36 @@ defmodule AwareRentalWeb.Controllers.Panel.InquiriesExport.ShowTest do
 
     assert companies.("status=deleted&nieruchomosc=#{foreign_property.id}&zrodlo=x") ==
              ["Nowa", "Wizyta", "Druga"]
+  end
+
+  test "the export holds every matching Inquiry, beyond the panel's first page of 50", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+
+    companies =
+      for index <- 1..55 do
+        company = "Firma #{index}"
+
+        inquiry_at(
+          property,
+          %{"company" => company},
+          DateTime.add(~U[2026-12-01 10:00:00Z], -index, :minute)
+        )
+
+        company
+      end
+
+    rows =
+      conn
+      |> log_in_user(user_fixture(%{owner: owner}))
+      |> get(~p"/panel/zapytania.csv")
+      |> response(200)
+      |> String.split("\r\n", trim: true)
+      |> tl()
+
+    assert Enum.map(rows, &(&1 |> String.split(",") |> Enum.at(6))) == companies
   end
 
   test "a visitor who is not signed in is sent to the sign-in page", %{conn: conn} do

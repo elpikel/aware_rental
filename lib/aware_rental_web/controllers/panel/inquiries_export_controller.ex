@@ -26,17 +26,32 @@ defmodule AwareRentalWeb.Panel.InquiriesExportController do
   def show(conn, params) do
     scope = conn.assigns.current_scope
     property_ids = scope |> Properties.list_owner_offers() |> Enum.map(& &1.id)
+    filters = InquiryFilters.from_query(params, property_ids)
 
-    inquiries =
-      Inquiries.list_owner_inquiries(scope, InquiryFilters.from_query(params, property_ids))
+    conn =
+      conn
+      |> put_resp_content_type("text/csv")
+      |> put_resp_header(
+        "content-disposition",
+        ~s(attachment; filename="zapytania-#{Date.to_iso8601(Date.utc_today())}.csv")
+      )
+      |> send_chunked(200)
 
-    conn
-    |> put_resp_content_type("text/csv")
-    |> put_resp_header(
-      "content-disposition",
-      ~s(attachment; filename="zapytania-#{Date.to_iso8601(Date.utc_today())}.csv")
-    )
-    |> send_resp(200, CSV.encode([@header | Enum.map(inquiries, &inquiry_row/1)]))
+    case chunk(conn, CSV.encode([@header])) do
+      {:ok, conn} ->
+        {:ok, conn} = Inquiries.reduce_owner_inquiry_batches(scope, filters, conn, &send_batch/2)
+        conn
+
+      {:error, _reason} ->
+        conn
+    end
+  end
+
+  defp send_batch(inquiries, conn) do
+    case chunk(conn, inquiries |> Enum.map(&inquiry_row/1) |> CSV.encode_rows()) do
+      {:ok, conn} -> {:cont, conn}
+      {:error, _reason} -> {:halt, conn}
+    end
   end
 
   defp inquiry_row(%Inquiry{} = inquiry) do

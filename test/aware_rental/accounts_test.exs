@@ -1,5 +1,6 @@
 defmodule AwareRental.AccountsTest do
   use AwareRental.DataCase, async: true
+  use Oban.Testing, repo: AwareRental.Repo
 
   import AwareRental.AccountsFixtures
   import Swoosh.TestAssertions
@@ -10,6 +11,7 @@ defmodule AwareRental.AccountsTest do
   alias AwareRental.Accounts.User
   alias AwareRental.Owners.Owner
   alias AwareRental.PropertiesFixtures
+  alias AwareRental.Workers.DeliverTeamEmail
 
   @sender {"AwareRental", "kontakt@awarerental.example"}
   @team [{"", "zespol@awarerental.example"}]
@@ -293,10 +295,28 @@ defmodule AwareRental.AccountsTest do
     assert user.owner.name == "Magazyny Nowak Sp. z o.o."
   end
 
+  test "a registration enqueues one team email job holding only the new user's id and sends nothing at once" do
+    email = unique_user_email()
+
+    assert Accounts.register_owner_user(registration_attrs(%{"email" => email})) ==
+             {:ok, :accepted}
+
+    user = Repo.get_by!(User, email: email)
+
+    assert [%Oban.Job{args: args, queue: "mailers", max_attempts: 5}] =
+             all_enqueued(worker: DeliverTeamEmail)
+
+    assert args == %{"email" => "owner_registration", "user_id" => user.id}
+    refute inspect(args) =~ "@"
+    refute_email_sent()
+  end
+
   test "a registration emails the applicant's details to the AwareRental team" do
     email = unique_user_email()
 
     Accounts.register_owner_user(registration_attrs(%{"email" => email}))
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_received {:email, sent}
     assert sent.to == @team
@@ -323,6 +343,8 @@ defmodule AwareRental.AccountsTest do
 
     Accounts.register_owner_user(registration_attrs(%{"email" => email}))
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(fn sent ->
       refute sent.html_body =~ "<a href="
       assert sent.subject == "Nowe zgłoszenie właściciela"
@@ -340,6 +362,8 @@ defmodule AwareRental.AccountsTest do
 
   test "the applicant's company and name are escaped in the registration email HTML" do
     Accounts.register_owner_user(registration_attrs(%{"company" => @hostile, "name" => @hostile}))
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(fn sent ->
       refute sent.html_body =~ "<script"
@@ -452,6 +476,7 @@ defmodule AwareRental.AccountsTest do
     assert Repo.aggregate(Owner, :count) == owner_count
     assert Repo.reload!(existing_user).name == existing_user.name
     assert Repo.reload!(unapproved_user).approved_at == nil
+    refute_enqueued(worker: DeliverTeamEmail)
     refute_email_sent()
   end
 
@@ -478,6 +503,8 @@ defmodule AwareRental.AccountsTest do
   test "a newly registered user can neither sign in nor reset a password" do
     email = unique_user_email()
     Accounts.register_owner_user(registration_attrs(%{"email" => email}))
+
+    Oban.drain_queue(queue: :mailers)
     assert_received {:email, %{subject: "Nowe zgłoszenie właściciela"}}
 
     assert Accounts.get_user_by_email_and_password(email, valid_user_password()) == nil
@@ -508,6 +535,15 @@ defmodule AwareRental.AccountsTest do
     assert sent.to == [{"", "anna@firma.pl"}]
     assert sent.subject == "Ustaw hasło do AwareRental"
     assert sent.text_body =~ ~r{https://example\.com/haslo/[A-Za-z0-9_-]+}
+  end
+
+  test "approving a user sends the set-password email at once and stores no job carrying its link" do
+    user = unapproved_user_fixture(%{email: "anna@firma.pl", password: nil})
+
+    assert Accounts.approve_user(user, &"https://example.com/haslo/#{&1}") == {:ok, :approved}
+
+    assert_email_sent(to: [{"", "anna@firma.pl"}], subject: "Ustaw hasło do AwareRental")
+    assert all_enqueued() == []
   end
 
   test "approving an approved user without a password sends a fresh link and keeps the date" do
@@ -563,6 +599,8 @@ defmodule AwareRental.AccountsTest do
     assert {:ok, %CallRequest{id: id}} =
              Accounts.create_call_request(registration_attrs(%{"email" => "anna@firma.pl"}))
 
+    Oban.drain_queue(queue: :mailers)
+
     assert %CallRequest{
              company: "Magazyny Nowak Sp. z o.o.",
              name: "Anna Nowak",
@@ -586,8 +624,22 @@ defmodule AwareRental.AccountsTest do
            """
   end
 
+  test "a call request enqueues one team email job holding only its id and sends nothing at once" do
+    assert {:ok, %CallRequest{id: call_request_id}} =
+             Accounts.create_call_request(registration_attrs(%{"email" => "anna@firma.pl"}))
+
+    assert [%Oban.Job{args: args, queue: "mailers", max_attempts: 5}] =
+             all_enqueued(worker: DeliverTeamEmail)
+
+    assert args == %{"email" => "call_request", "call_request_id" => call_request_id}
+    refute inspect(args) =~ "@"
+    refute_email_sent()
+  end
+
   test "the call request email has an HTML version with the caller's details" do
     Accounts.create_call_request(registration_attrs(%{"email" => "anna@firma.pl"}))
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(fn sent ->
       refute sent.html_body =~ "<a href="
@@ -620,6 +672,7 @@ defmodule AwareRental.AccountsTest do
            }
 
     assert Repo.aggregate(CallRequest, :count) == 0
+    refute_enqueued(worker: DeliverTeamEmail)
     refute_email_sent()
   end
 
@@ -638,14 +691,25 @@ defmodule AwareRental.AccountsTest do
     )
   end
 
-  test "an Owner's user emails list only that Owner's approved users, oldest account first" do
+  test "an Owner's user ids list only that Owner's approved users, oldest account first" do
     owner = PropertiesFixtures.owner_fixture()
     first = user_fixture(%{owner: owner})
     unapproved_user_fixture(%{owner: owner})
     second = user_fixture(%{owner: owner})
     user_fixture()
 
-    assert Accounts.list_owner_user_emails(owner.id) == [first.email, second.email]
-    assert Accounts.list_owner_user_emails(PropertiesFixtures.owner_fixture().id) == []
+    assert Accounts.list_owner_user_ids(owner.id) == [first.id, second.id]
+    assert Accounts.list_owner_user_ids(PropertiesFixtures.owner_fixture().id) == []
+  end
+
+  test "an Owner user's email is found only for that Owner's approved user" do
+    owner = PropertiesFixtures.owner_fixture()
+    approved = user_fixture(%{owner: owner})
+    unapproved = unapproved_user_fixture(%{owner: owner})
+    foreign = user_fixture()
+
+    assert Accounts.get_owner_user_email(owner.id, approved.id) == approved.email
+    assert Accounts.get_owner_user_email(owner.id, unapproved.id) == nil
+    assert Accounts.get_owner_user_email(owner.id, foreign.id) == nil
   end
 end

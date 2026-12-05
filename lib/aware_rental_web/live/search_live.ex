@@ -15,6 +15,8 @@ defmodule AwareRentalWeb.SearchLive do
   alias AwareRentalWeb.SEO
 
   @page_size 50
+  @rows_above_revealed 10
+  @automatic_load_limit 200
 
   @impl true
   def mount(_params, _session, socket) do
@@ -24,34 +26,33 @@ defmodule AwareRentalWeb.SearchLive do
      |> assign(:selected, nil)
      |> assign(:filter, nil)
      |> assign(:bounds, nil)
-     |> assign(:pinned_id, nil)
-     |> assign(:loaded, 0)}
+     |> assign(:clearing?, false)
+     |> assign(:window_start, 0)
+     |> assign(:loaded, 0)
+     |> stream_configure(:properties, dom_id: &row_dom_id/1)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
     landing_voivodeship = landing_voivodeship(socket.assigns.live_action, params)
     filter = search_filter(landing_voivodeship, params)
-    previous_filter = socket.assigns.filter
-    filter_changed? = filter != previous_filter
-
-    candidate =
-      Properties.get_published_property(params["nieruchomosc"]) ||
-        kept_selection(socket, filter_changed?)
+    change = filter_change(socket.assigns, filter)
+    previous_selected = socket.assigns.selected
 
     socket =
       socket
       |> assign(:filter, filter)
-      |> assign(:bounds, if(filter_changed?, do: nil, else: socket.assigns.bounds))
-      |> assign(:selected, candidate)
+      |> assign(:clearing?, false)
+      |> assign(:bounds, if(change in [:same, :new_order], do: socket.assigns.bounds))
       |> assign(:total_count, Properties.count_properties(filter, %{}))
+      |> assign_view_count()
 
-    rows = first_page(socket)
+    placement = list_placement(socket.assigns, params["nieruchomosc"], change)
 
     {:noreply,
      socket
-     |> assign(:selected, selected_among(rows, candidate))
-     |> show_first_page(rows)
+     |> assign(:selected, placement.selected)
+     |> show_window(placement.window_start)
      |> SEO.put(
        search_seo(
          %{filter: filter, landing: landing_voivodeship, params: params},
@@ -61,8 +62,9 @@ defmodule AwareRentalWeb.SearchLive do
      |> assign(:landing_voivodeship, landing_voivodeship)
      |> assign(:advanced_open, Filter.advanced?(filter))
      |> assign(:form, filter |> Filter.changeset(%{}) |> to_form())
-     |> tell_map_points_changed()
-     |> tell_list_filters_changed(previous_filter, filter)}
+     |> tell_map_points_changed(change, previous_selected)
+     |> tell_list_window_reset(change, placement.revealed)
+     |> reveal_row(placement.revealed)}
   end
 
   @impl true
@@ -74,6 +76,14 @@ defmodule AwareRentalWeb.SearchLive do
     {:noreply, patch_to_filter(socket, %Filter{})}
   end
 
+  def handle_event("clear", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:clearing?, true)
+     |> assign(:selected, nil)
+     |> push_patch(to: ~p"/")}
+  end
+
   def handle_event("select_property", params, socket) do
     case Properties.get_published_property(params["id"]) do
       nil -> {:noreply, socket}
@@ -81,23 +91,23 @@ defmodule AwareRentalWeb.SearchLive do
     end
   end
 
-  def handle_event("load_more", _params, %{assigns: assigns} = socket)
-      when assigns.loaded < assigns.view_count do
-    rows =
-      Properties.list_properties(assigns.filter, %{
-        limit: @page_size,
-        offset: assigns.loaded,
-        bounds: assigns.bounds,
-        first_id: assigns.pinned_id
-      })
+  def handle_event("load_more", %{"from" => "button"}, socket),
+    do: {:noreply, load_rows_after(socket)}
 
-    {:noreply,
-     socket
-     |> assign(:loaded, assigns.loaded + length(rows))
-     |> stream(:properties, rows)}
-  end
+  def handle_event("load_more", _params, %{assigns: %{loaded: loaded}} = socket)
+      when loaded < @automatic_load_limit,
+      do: {:noreply, load_rows_after(socket)}
 
   def handle_event("load_more", _params, socket), do: {:noreply, socket}
+
+  def handle_event("load_previous", %{"from" => "button"} = params, socket),
+    do: {:noreply, load_rows_before(socket, params)}
+
+  def handle_event("load_previous", params, %{assigns: %{loaded: loaded}} = socket)
+      when loaded < @automatic_load_limit,
+      do: {:noreply, load_rows_before(socket, params)}
+
+  def handle_event("load_previous", _params, socket), do: {:noreply, socket}
 
   def handle_event("map_moved", params, socket) do
     case map_area(params) do
@@ -105,12 +115,12 @@ defmodule AwareRentalWeb.SearchLive do
         {:noreply, socket}
 
       area ->
-        socket = assign(socket, :bounds, area)
-
         {:noreply,
          socket
-         |> show_first_page(first_page(socket))
-         |> push_event("list_reset", %{reveal_first: false})}
+         |> assign(:bounds, area)
+         |> assign_view_count()
+         |> show_window(0)
+         |> push_event("list_reset", %{})}
     end
   end
 
@@ -202,9 +212,10 @@ defmodule AwareRentalWeb.SearchLive do
                       </span>
                     </button>
 
-                    <.link
-                      patch={~p"/"}
+                    <button
+                      type="button"
                       id="clear-filters"
+                      phx-click="clear"
                       class={[
                         "inline-flex min-h-11 items-center rounded-lg px-2 -mr-2 text-sm font-semibold text-muted",
                         "transition-colors duration-150 hover:bg-ground hover:text-ink",
@@ -212,7 +223,7 @@ defmodule AwareRentalWeb.SearchLive do
                       ]}
                     >
                       Wyczyść
-                    </.link>
+                    </button>
                   </div>
 
                   <div
@@ -254,8 +265,28 @@ defmodule AwareRentalWeb.SearchLive do
             </p>
 
             <div
+              :if={@window_start > 0}
+              class="shrink-0 border-b border-line px-4 py-4 sm:px-6"
+            >
+              <button
+                type="button"
+                id="load-previous"
+                phx-click={JS.push("load_previous", value: %{from: "button"})}
+                class={[
+                  "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-white px-4",
+                  "text-sm font-semibold text-ink ring-1 ring-line transition-colors duration-150",
+                  "hover:bg-ground focus-visible:outline-2 focus-visible:outline-brand",
+                  "phx-click-loading:opacity-60"
+                ]}
+              >
+                Pokaż wcześniejsze <.icon name="hero-chevron-up" class="size-4" />
+              </button>
+            </div>
+
+            <div
               id="properties"
               phx-update="stream"
+              phx-viewport-top={@window_start > 0 && "load_previous"}
               phx-viewport-bottom="load_more"
               class="shrink-0"
             >
@@ -299,11 +330,17 @@ defmodule AwareRentalWeb.SearchLive do
               </div>
             </div>
 
-            <div :if={@loaded < @view_count} class="shrink-0 border-b border-line px-4 py-4 sm:px-6">
+            <div
+              :if={@window_start + @loaded < @view_count}
+              class="shrink-0 border-b border-line px-4 py-4 sm:px-6"
+            >
+              <p id="loaded-count" class="mb-3 text-center text-sm text-muted">
+                {loaded_count_text(@window_start, @loaded, @view_count)}
+              </p>
               <button
                 type="button"
                 id="load-more"
-                phx-click="load_more"
+                phx-click={JS.push("load_more", value: %{from: "button"})}
                 class={[
                   "inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-white px-4",
                   "text-sm font-semibold text-ink ring-1 ring-line transition-colors duration-150",
@@ -311,7 +348,10 @@ defmodule AwareRentalWeb.SearchLive do
                   "phx-click-loading:opacity-60"
                 ]}
               >
-                Pokaż więcej <.icon name="hero-chevron-down" class="size-4" />
+                Pokaż kolejne {Measures.whole_number(
+                  next_page_size(@window_start, @loaded, @view_count)
+                )}
+                <.icon name="hero-chevron-down" class="size-4" />
               </button>
             </div>
 
@@ -395,7 +435,7 @@ defmodule AwareRentalWeb.SearchLive do
             <li id="map-legend-cluster" class="flex items-center gap-2">
               <span
                 aria-hidden="true"
-                class="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-ink text-[0.625rem] font-bold text-white ring-2 ring-white"
+                class="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white ring-2 ring-white"
               >
                 12
               </span>
@@ -413,16 +453,22 @@ defmodule AwareRentalWeb.SearchLive do
   defp property_details(assigns) do
     ~H"""
     <span class="block font-bold" data-role="name">{@property.name}</span>
-    <span class="mt-0.5 block text-sm text-muted" data-role="location">
-      {@property.town} · {Voivodeships.name(@property.voivodeship)}
-    </span>
-    <span class="mt-2 block">
+    <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span class="text-sm text-muted" data-role="location">
+        {@property.town} · {Voivodeships.name(@property.voivodeship)}
+      </span>
       <.status_pill status={@property.status} />
     </span>
-    <span class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+    <span class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm" data-role="facts">
       <span data-role="total-area">Całkowita: {format_area(@property.total_area_m2)}</span>
       <span data-role="available-area">
         Dostępne: {format_area(@property.available_area_m2)}
+      </span>
+      <span :if={@property.smallest_unit_m2} data-role="smallest-unit">
+        Moduły od {format_area(@property.smallest_unit_m2)}
+      </span>
+      <span :if={@property.base_rent_eur_m2} data-role="base-rent">
+        Czynsz: {Measures.with_unit(Measures.money(@property.base_rent_eur_m2), "€/m²")}
       </span>
     </span>
     """
@@ -435,55 +481,151 @@ defmodule AwareRentalWeb.SearchLive do
     ~H"""
     <span
       id="results-count"
+      aria-live="polite"
+      aria-atomic="true"
       class="self-end truncate pb-3 text-sm font-semibold whitespace-nowrap text-muted"
       phx-no-format
     ><%= if @view_count < @total_count do %><span data-role="results-label">Wyniki: </span>{Measures.whole_number(@view_count)}<span data-role="results-on-map"> na mapie</span><span data-role="results-bracket"> (</span><span data-role="results-total">z {Measures.whole_number(@total_count)}</span><span data-role="results-bracket">)</span><% else %>Wyniki: {Measures.whole_number(@total_count)}<% end %></span>
     """
   end
 
-  defp select(socket, %Property{} = property, "map") do
-    socket
-    |> assign(:selected, property)
-    |> then(&show_first_page(&1, first_page(&1)))
-    |> push_event("list_reset", %{reveal_first: true})
-    |> push_event("property_selected", map_point(property))
+  defp loaded_count_text(0 = _window_start, loaded, view_count),
+    do: "Pokazano #{Measures.whole_number(loaded)} z #{Measures.whole_number(view_count)}"
+
+  defp loaded_count_text(window_start, loaded, view_count) do
+    first = Measures.whole_number(window_start + 1)
+    last = Measures.whole_number(window_start + loaded)
+    "Pokazano #{first}–#{last} z #{Measures.whole_number(view_count)}"
+  end
+
+  defp next_page_size(window_start, loaded, view_count),
+    do: min(@page_size, view_count - window_start - loaded)
+
+  defp select(%{assigns: assigns} = socket, %Property{} = property, "map") do
+    position = Properties.position_of(assigns.filter, %{bounds: assigns.bounds}, property.id)
+
+    cond do
+      is_nil(position) ->
+        socket
+        |> mark_selected(property)
+        |> push_event("property_selected", map_point(property))
+
+      in_window?(assigns, position) ->
+        socket
+        |> mark_selected(property)
+        |> reveal_row(property)
+        |> push_event("property_selected", map_point(property))
+
+      true ->
+        socket
+        |> assign(:selected, property)
+        |> show_window(window_start_above(position))
+        |> reveal_row(property)
+        |> push_event("property_selected", map_point(property))
+    end
   end
 
   defp select(socket, %Property{} = property, _from_row) do
     socket
-    |> restream_previous_selection()
-    |> assign(:selected, property)
-    |> stream_insert(:properties, property, update_only: true)
+    |> mark_selected(property)
     |> push_event("property_selected", map_point(property))
   end
 
-  defp first_page(%{assigns: assigns}) do
+  defp load_rows_after(%{assigns: assigns} = socket)
+       when assigns.window_start + assigns.loaded < assigns.view_count do
+    rows = list_rows(assigns, %{offset: assigns.window_start + assigns.loaded, limit: @page_size})
+
+    socket
+    |> assign(:loaded, assigns.loaded + length(rows))
+    |> stream(:properties, rows)
+  end
+
+  defp load_rows_after(socket), do: socket
+
+  defp load_rows_before(%{assigns: assigns} = socket, params) when assigns.window_start > 0 do
+    window_start = max(assigns.window_start - @page_size, 0)
+    rows = list_rows(assigns, %{offset: window_start, limit: assigns.window_start - window_start})
+
+    socket
+    |> assign(:window_start, window_start)
+    |> assign(:loaded, assigns.loaded + length(rows))
+    |> stream(:properties, Enum.reverse(rows), at: 0)
+    |> focus_first_row_when_button_gone(params, rows)
+  end
+
+  defp load_rows_before(socket, _params), do: socket
+
+  defp mark_selected(socket, %Property{} = property) do
+    socket
+    |> restream_previous_selection()
+    |> assign(:selected, property)
+    |> stream_insert(:properties, property, update_only: true)
+  end
+
+  defp list_placement(assigns, requested_id, change) do
+    case Properties.get_published_property(requested_id) do
+      nil ->
+        %{selected: still_matching_selection(assigns, change), window_start: 0, revealed: nil}
+
+      requested ->
+        case Properties.position_of(assigns.filter, %{bounds: assigns.bounds}, requested.id) do
+          nil ->
+            %{selected: nil, window_start: 0, revealed: nil}
+
+          position ->
+            %{
+              selected: requested,
+              window_start: window_start_above(position),
+              revealed: requested
+            }
+        end
+    end
+  end
+
+  defp still_matching_selection(%{selected: nil}, _change), do: nil
+
+  defp still_matching_selection(%{selected: selected}, change) when change in [:same, :new_order],
+    do: selected
+
+  defp still_matching_selection(%{selected: %Property{} = selected, filter: filter}, _change) do
+    if Properties.matches?(filter, %{}, selected.id), do: selected
+  end
+
+  defp in_window?(%{window_start: window_start, loaded: loaded}, position),
+    do: position >= window_start and position < window_start + loaded
+
+  defp window_start_above(position), do: max(position - @rows_above_revealed, 0)
+
+  defp show_window(%{assigns: assigns} = socket, window_start) do
+    rows = list_rows(assigns, %{offset: window_start, limit: @page_size})
+
+    socket
+    |> assign(:window_start, window_start)
+    |> assign(:loaded, length(rows))
+    |> stream(:properties, rows, reset: true)
+  end
+
+  defp list_rows(assigns, %{offset: offset, limit: limit}) do
     Properties.list_properties(assigns.filter, %{
-      limit: @page_size,
-      offset: 0,
-      bounds: assigns.bounds,
-      first_id: selected_id_or_nil(assigns.selected)
+      limit: limit,
+      offset: offset,
+      bounds: assigns.bounds
     })
   end
 
-  defp show_first_page(socket, rows) do
-    socket
-    |> assign(:pinned_id, selected_id_or_nil(socket.assigns.selected))
-    |> assign(:loaded, length(rows))
-    |> assign(:view_count, view_count(socket.assigns))
-    |> stream(:properties, rows, reset: true)
-  end
+  defp assign_view_count(socket), do: assign(socket, :view_count, view_count(socket.assigns))
 
   defp view_count(%{bounds: nil, total_count: total_count}), do: total_count
 
   defp view_count(%{bounds: bounds, filter: filter}),
     do: Properties.count_properties(filter, %{bounds: bounds})
 
-  defp kept_selection(_socket, true = _filter_changed?), do: nil
-  defp kept_selection(socket, false = _filter_changed?), do: socket.assigns.selected
+  defp reveal_row(socket, nil), do: socket
 
-  defp selected_among([%Property{id: id} = row | _rows], %Property{id: id}), do: row
-  defp selected_among(_rows, _candidate), do: nil
+  defp reveal_row(socket, %Property{} = property),
+    do: push_event(socket, "reveal_row", %{id: row_dom_id(property)})
+
+  defp row_dom_id(%Property{id: id}), do: "properties-#{id}"
 
   defp map_area(%{"west" => west, "south" => south, "east" => east, "north" => north}),
     do: MapArea.new(%{west: west, south: south, east: east, north: north})
@@ -616,28 +758,59 @@ defmodule AwareRentalWeb.SearchLive do
 
   defp narrowed?(%Filter{} = filter), do: %{filter | sort: %Filter{}.sort} != %Filter{}
 
-  defp tell_map_points_changed(socket) do
+  defp filter_change(%{filter: nil}, _filter), do: :arrival
+  defp filter_change(%{clearing?: true}, _filter), do: :cleared
+  defp filter_change(%{filter: filter}, filter), do: :same
+
+  defp filter_change(%{filter: previous_filter}, filter) do
+    if Filter.same_matches?(previous_filter, filter), do: :new_order, else: :new_matches
+  end
+
+  defp tell_map_points_changed(socket, :new_order, _previous_selected), do: socket
+
+  defp tell_map_points_changed(socket, :same, previous_selected) do
+    if selected_id(previous_selected) == selected_id(socket.assigns.selected),
+      do: socket,
+      else: push_points_changed(socket, :same)
+  end
+
+  defp tell_map_points_changed(socket, change, _previous_selected),
+    do: push_points_changed(socket, change)
+
+  defp push_points_changed(socket, change) do
     if connected?(socket) do
       filter = socket.assigns.filter
 
       push_map_points(socket, %{
         filter: filter,
         bounding_box: Properties.bounding_box(filter),
-        selected: socket.assigns.selected
+        selected: socket.assigns.selected,
+        refit: change == :cleared
       })
     else
       socket
     end
   end
 
-  defp tell_list_filters_changed(socket, nil, _filter), do: socket
-  defp tell_list_filters_changed(socket, filter, filter), do: socket
+  defp tell_list_window_reset(socket, :arrival, _revealed), do: socket
 
-  defp tell_list_filters_changed(socket, _previous_filter, _filter),
+  defp tell_list_window_reset(socket, _change, nil = _revealed),
     do: push_event(socket, "filters_changed", %{})
 
-  defp selected_id_or_nil(nil), do: nil
-  defp selected_id_or_nil(%Property{id: id}), do: id
+  defp tell_list_window_reset(socket, _change, %Property{} = _revealed), do: socket
+
+  defp selected_id(nil), do: nil
+  defp selected_id(%Property{id: id}), do: id
+
+  defp focus_first_row_when_button_gone(
+         %{assigns: %{window_start: 0}} = socket,
+         %{"from" => "button"},
+         [first_row | _rows]
+       ) do
+    push_event(socket, "focus_element", %{id: "select-" <> row_dom_id(first_row)})
+  end
+
+  defp focus_first_row_when_button_gone(socket, _params, _rows), do: socket
 
   defp restream_previous_selection(%{assigns: %{selected: nil}} = socket), do: socket
 

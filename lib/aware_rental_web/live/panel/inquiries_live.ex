@@ -3,6 +3,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   use AwareRentalWeb, :live_view
 
   import AwareRentalWeb.FormComponents
+  import AwareRentalWeb.PagingComponents
   import AwareRentalWeb.PropertyComponents, only: [format_date: 1, property_path: 1]
 
   alias AwareRental.Inquiries
@@ -11,7 +12,11 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.Properties
+  alias AwareRental.Properties.Property
+  alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRentalWeb.InquiryFilters
+
+  @page_size 50
 
   @impl true
   def mount(_params, _session, socket) do
@@ -21,7 +26,9 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
      socket
      |> assign(:page_title, "Zapytania")
      |> assign(:properties, properties)
-     |> assign(:property_ids, Enum.map(properties, & &1.id))}
+     |> assign(:property_ids, Enum.map(properties, & &1.id))
+     |> assign(:page_size, @page_size)
+     |> assign(:filters, nil)}
   end
 
   @impl true
@@ -31,9 +38,8 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
 
     {:noreply,
      socket
-     |> assign(:filters, filters)
      |> assign(:requested_id, params["z"])
-     |> load_inquiries()
+     |> show_inquiries(filters, previously_selected)
      |> keep_reply_draft_for_same_inquiry(previously_selected)}
   end
 
@@ -44,6 +50,15 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   end
 
   def handle_event("filter", _params, socket), do: {:noreply, socket}
+
+  def handle_event("load_more", _params, socket) do
+    rows = list_rows(socket.assigns, MapSet.size(socket.assigns.loaded_inquiry_ids))
+
+    {:noreply,
+     socket
+     |> update(:loaded_inquiry_ids, &MapSet.union(&1, MapSet.new(rows, fn row -> row.id end)))
+     |> stream(:inquiries, rows)}
+  end
 
   def handle_event("set_status", %{"inquiry" => %{"status" => status}}, socket) do
     with_selected(socket, fn inquiry ->
@@ -100,80 +115,107 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
     ~H"""
     <Layouts.panel flash={@flash} current_scope={@current_scope} current={:inquiries}>
       <div class="flex-1 bg-ground text-ink">
-        <div class="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-10">
+        <div class="mx-auto max-w-[1376px] px-4 py-6 sm:px-8 lg:py-10">
           <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-            <div>
+            <div class="max-w-2xl">
               <p id="owner-name" class="text-sm font-semibold text-muted">
                 {@current_scope.owner.name}
               </p>
               <h1 class="mt-1 text-3xl font-extrabold leading-tight sm:text-4xl">Zapytania</h1>
+              <p id="inquiries-intro" class="mt-3 text-[15px] leading-relaxed text-muted">
+                Zapytania ze stron nieruchomości, prośby o wizytę i pasujące zapotrzebowania najemców.
+              </p>
             </div>
             <.button_link
               id="export-inquiries"
               href={export_path(@filters)}
               variant={:secondary}
-              size={:small}
               class="shrink-0 self-start sm:self-auto"
             >
               <.icon name="hero-arrow-down-tray" class="size-4" /> Eksport
             </.button_link>
           </div>
-          <p id="inquiries-intro" class="mt-3 max-w-2xl leading-relaxed text-muted">
-            Zapytania ze stron nieruchomości, prośby o wizytę i pasujące zapotrzebowania najemców.
-          </p>
 
-          <.form
-            for={@filter_form}
-            id="inquiry-filters"
-            phx-change="filter"
-            class="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3"
+          <div
+            id="inquiry-filter-card"
+            class="mt-6 flex flex-wrap items-center gap-3 rounded-xl bg-white px-4 py-3 shadow-sm ring-1 ring-line"
           >
-            <.select_field field={@filter_form[:status]} label="Status" options={status_options()} />
-            <.select_field
-              field={@filter_form[:nieruchomosc]}
-              label="Nieruchomość"
-              options={property_options(@properties)}
-            />
-            <.select_field field={@filter_form[:zrodlo]} label="Źródło" options={source_options()} />
-          </.form>
-          <p id="inquiries-count" class="mt-4 text-sm font-semibold text-muted">
-            Wyniki: {@inquiry_count}
-          </p>
-
-          <div class="mt-3 grid grid-cols-1 gap-6 lg:grid-cols-[2fr_3fr]">
-            <ul
-              id="inquiries"
-              phx-update="stream"
-              class="flex flex-col gap-2 self-start"
+            <.form
+              for={@filter_form}
+              id="inquiry-filters"
+              phx-change="filter"
+              class="flex w-full flex-col gap-3 sm:w-auto sm:flex-row sm:flex-wrap"
             >
-              <li
-                id="no-inquiries"
-                class="hidden rounded-xl bg-white p-6 text-center text-sm text-muted ring-1 ring-line only:block"
+              <.select_field
+                field={@filter_form[:status]}
+                label="Status"
+                label_hidden
+                options={status_options()}
+                class="sm:w-64"
+              />
+              <.select_field
+                field={@filter_form[:nieruchomosc]}
+                label="Nieruchomość"
+                label_hidden
+                options={property_options(@properties)}
+                class="sm:w-72"
+              />
+              <.select_field
+                field={@filter_form[:zrodlo]}
+                label="Źródło"
+                label_hidden
+                options={source_options()}
+                class="sm:w-72"
+              />
+            </.form>
+            <p id="inquiries-count" class="text-sm text-muted sm:ml-auto">
+              Wyniki: {@inquiry_count}
+            </p>
+          </div>
+
+          <div class="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+            <div class="flex min-w-0 flex-col gap-3 self-start">
+              <ul
+                id="inquiries"
+                phx-update="stream"
+                class="divide-y divide-line overflow-hidden rounded-xl bg-white shadow-sm ring-1 ring-line"
               >
-                Brak zapytań dla tych filtrów.
-              </li>
-              <li :for={{dom_id, inquiry} <- @streams.inquiries} id={dom_id}>
-                <.link
-                  id={"inquiry-link-#{inquiry.id}"}
-                  patch={inquiries_path(@filters, inquiry.id)}
-                  aria-current={@selected && @selected.id == inquiry.id && "true"}
-                  class={[
-                    "flex items-start justify-between gap-3 rounded-xl bg-white p-4 ring-1 ring-line",
-                    "transition duration-150 hover:-translate-y-px hover:shadow-md",
-                    "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
-                    "aria-[current=true]:ring-2 aria-[current=true]:ring-brand"
-                  ]}
-                >
-                  <span class="min-w-0">
-                    <span data-role="title" class="block font-bold">{inquiry_title(inquiry)}</span>
-                    <span data-role="subtitle" class="mt-1 block truncate text-sm text-muted">
-                      {inquiry_subtitle(inquiry)}
+                <li id="no-inquiries" class="hidden px-4 py-5 text-[15px] text-muted only:block">
+                  Brak zapytań dla tych filtrów.
+                </li>
+                <li :for={{dom_id, inquiry} <- @streams.inquiries} id={dom_id}>
+                  <.link
+                    id={"inquiry-link-#{inquiry.id}"}
+                    patch={inquiries_path(@filters, inquiry.id)}
+                    aria-current={@selected && @selected.id == inquiry.id && "true"}
+                    class={[
+                      "flex items-center justify-between gap-3 px-4 py-3.5",
+                      "transition-colors duration-150 hover:bg-ground",
+                      "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand",
+                      "aria-[current=true]:bg-brand-tint",
+                      "aria-[current=true]:shadow-[inset_3px_0_0_var(--color-brand)]"
+                    ]}
+                  >
+                    <span class="min-w-0">
+                      <span data-role="title" class="block text-[15px] font-bold">
+                        {inquiry_title(inquiry)}
+                      </span>
+                      <span data-role="subtitle" class="mt-0.5 block truncate text-[13px] text-muted">
+                        {inquiry_subtitle(inquiry)}
+                      </span>
                     </span>
-                  </span>
-                  <.inquiry_status_pill status={inquiry.status} />
-                </.link>
-              </li>
-            </ul>
+                    <.inquiry_status_pill status={inquiry.status} />
+                  </.link>
+                </li>
+              </ul>
+              <.load_more
+                id="load-more-inquiries"
+                event="load_more"
+                loaded={MapSet.size(@loaded_inquiry_ids)}
+                total={@inquiry_count}
+                page_size={@page_size}
+              />
+            </div>
 
             <.inquiry_detail
               :if={@selected}
@@ -201,7 +243,10 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
     <section
       id="inquiry-detail"
       aria-labelledby={"inquiry-detail-heading-#{@inquiry.id}"}
-      class="min-w-0 rounded-xl bg-white p-5 shadow-sm ring-1 ring-line sm:p-6"
+      class={[
+        "min-w-0 self-start rounded-xl bg-white p-5 shadow-sm ring-1 ring-line sm:p-7",
+        "lg:sticky lg:top-4 lg:max-h-[calc(100dvh-2rem)] lg:overflow-y-auto"
+      ]}
     >
       <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
         <div class="min-w-0">
@@ -209,11 +254,11 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
             id={"inquiry-detail-heading-#{@inquiry.id}"}
             tabindex="-1"
             phx-mounted={@focus && JS.focus()}
-            class="scroll-mt-4 text-xl font-extrabold focus:outline-none"
+            class="scroll-mt-4 text-2xl font-extrabold tracking-tight focus:outline-none"
           >
             {inquiry_title(@inquiry)}
           </h2>
-          <p id="inquiry-tenant" class="mt-1 font-semibold text-muted">
+          <p id="inquiry-tenant" class="mt-1 text-sm text-muted">
             {Inquiry.tenant_label(@inquiry)}
           </p>
         </div>
@@ -221,7 +266,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
           for={@status_form}
           id="inquiry-status-form"
           phx-change="set_status"
-          class="w-full sm:w-52"
+          class="w-full sm:w-[220px] sm:shrink-0"
         >
           <.select_field
             field={@status_form[:status]}
@@ -233,9 +278,9 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
       </div>
 
       <dl id="inquiry-facts" class="mt-5 divide-y divide-line">
-        <div data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
+        <div data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
           <dt data-role="label" class="text-muted">Nieruchomość</dt>
-          <dd data-role="value" class="text-right font-semibold">
+          <dd data-role="value" class="min-w-0 text-right font-bold">
             <.link
               id="inquiry-property-link"
               navigate={property_path(@inquiry.property)}
@@ -245,27 +290,35 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
             </.link>
           </dd>
         </div>
-        <div data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
-          <dt data-role="label" class="text-muted">Potrzebna powierzchnia</dt>
-          <dd data-role="value" class="text-right font-semibold">
-            {Measures.square_metres(@inquiry.area_needed_m2)}
+        <div data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
+          <dt data-role="label" class="shrink-0 text-muted">Potrzebna powierzchnia</dt>
+          <dd data-role="value" class="min-w-0 text-right font-bold">
+            {area_needed(@inquiry)}
           </dd>
         </div>
-        <div data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
+        <div data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
           <dt data-role="label" class="text-muted">Termin wprowadzenia</dt>
-          <dd data-role="value" class="text-right font-semibold">
+          <dd data-role="value" class="text-right font-bold">
             {MoveIn.label(@inquiry.move_in)}
           </dd>
         </div>
-        <div data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
+        <div
+          :for={fact <- space_request_facts(@inquiry)}
+          data-role="row"
+          class="flex justify-between gap-4 py-3 text-[15px]"
+        >
+          <dt data-role="label" class="text-muted">{fact.label}</dt>
+          <dd data-role="value" class="text-right font-bold">{fact.value}</dd>
+        </div>
+        <div data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
           <dt data-role="label" class="text-muted">Źródło</dt>
-          <dd data-role="value" class="text-right font-semibold">
-            {Inquiry.source_label(@inquiry.kind)}
+          <dd data-role="value" class="text-right font-bold">
+            {Inquiry.source_detail_label(@inquiry.kind)}
           </dd>
         </div>
-        <div :if={@contact} data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
+        <div :if={@contact} data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
           <dt data-role="label" class="text-muted">Kontakt</dt>
-          <dd data-role="value" class="min-w-0 text-right font-semibold">
+          <dd data-role="value" class="min-w-0 text-right font-bold">
             {@contact.name},
             <a
               id="inquiry-email"
@@ -274,36 +327,51 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
             >
               {@contact.email}
             </a>
+            <a
+              :if={@contact.phone}
+              id="inquiry-phone"
+              href={"tel:#{String.replace(@contact.phone, ~r/[^\d+]/, "")}"}
+              class="block whitespace-nowrap text-brand-strong underline-offset-4 hover:underline"
+            >
+              {@contact.phone}
+            </a>
           </dd>
         </div>
-        <div data-role="row" class="flex justify-between gap-4 py-2.5 text-sm">
+        <div data-role="row" class="flex justify-between gap-4 py-3 text-[15px]">
           <dt data-role="label" class="text-muted">Doradca w rozmowie</dt>
-          <dd data-role="value" class="text-right font-semibold">
+          <dd data-role="value" class="text-right font-bold">
             {if Inquiry.advisor_in_conversation?(@inquiry), do: "Tak", else: "Nie"}
           </dd>
         </div>
       </dl>
 
-      <h3 class="mt-6 font-bold">Wiadomości</h3>
+      <h3 class="mt-7 text-lg font-extrabold tracking-tight">Wiadomości</h3>
       <ol id="inquiry-messages" class="mt-3 flex flex-col gap-3">
-        <li :if={@inquiry.messages == []} id="no-messages" class="text-sm text-muted">
+        <li :if={@inquiry.messages == []} id="no-messages" class="text-[15px] text-muted">
           Brak wiadomości.
         </li>
         <li
           :for={message <- @inquiry.messages}
           id={"message-#{message.id}"}
           class={[
-            "max-w-[90%] rounded-xl px-4 py-3",
-            if(message.author == :owner,
-              do: "self-end bg-brand-soft",
-              else: "self-start bg-ground"
-            )
+            "rounded-[10px] px-4 py-3.5",
+            if(message.author == :owner, do: "bg-brand-soft", else: "bg-ground")
           ]}
         >
-          <p data-role="meta" class="text-xs font-semibold text-muted">{message_meta(message)}</p>
-          <p data-role="body" class="mt-1 text-sm leading-relaxed break-words whitespace-pre-line">
-            {message.body}
+          <p
+            data-role="meta"
+            class={[
+              "text-xs font-semibold",
+              if(message.author == :owner, do: "text-brand-strong", else: "text-muted")
+            ]}
+          >
+            {message_meta(message)}
           </p>
+          <p
+            data-role="body"
+            class="mt-1 text-[15px] leading-relaxed break-words whitespace-pre-line"
+            phx-no-format
+          >{message.body}</p>
         </li>
       </ol>
 
@@ -320,19 +388,18 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
           rows="4"
           maxlength={Message.max_body_length()}
         />
-        <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:justify-end">
+        <div class="mt-3 flex flex-col gap-2 sm:flex-row">
+          <.submit_button id="send-reply" phx-disable-with="Wysyłanie…">
+            Wyślij odpowiedź
+          </.submit_button>
           <.action_button
             id="propose-visit"
             phx-click="propose_visit"
             phx-disable-with="Wysyłanie…"
             variant={:secondary}
-            size={:small}
           >
             <.icon name="hero-calendar-days" class="size-4" /> Zaproponuj wizytę
           </.action_button>
-          <.submit_button id="send-reply" size={:small} phx-disable-with="Wysyłanie…">
-            Wyślij odpowiedź
-          </.submit_button>
         </div>
       </.form>
     </section>
@@ -345,8 +412,9 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
     ~H"""
     <span
       data-role="status"
+      data-status={@status}
       class={[
-        "shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold",
+        "inline-flex h-[26px] shrink-0 items-center rounded-full px-2.5 text-xs font-bold",
         status_pill_classes(@status)
       ]}
     >
@@ -355,19 +423,90 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
     """
   end
 
-  defp load_inquiries(socket) do
-    scope = socket.assigns.current_scope
-    inquiries = Inquiries.list_owner_inquiries(scope, socket.assigns.filters)
-    selected = selected_inquiry(scope, socket.assigns.requested_id, inquiries)
+  defp show_inquiries(%{assigns: %{filters: filters}} = socket, filters, previously_selected) do
+    socket =
+      socket
+      |> assign_count()
+      |> assign_selected()
 
     socket
-    |> assign(:inquiry_count, length(inquiries))
+    |> refresh_row(previously_selected, socket.assigns.selected)
+    |> refresh_row(socket.assigns.selected, nil)
+  end
+
+  defp show_inquiries(socket, filters, _previously_selected) do
+    socket = assign(socket, :filters, filters)
+    rows = list_rows(socket.assigns, 0)
+
+    socket
+    |> assign(:filter_form, filter_form(filters))
+    |> assign(:loaded_inquiry_ids, MapSet.new(rows, & &1.id))
+    |> assign(:first_inquiry_id, first_id(rows))
+    |> assign_count()
+    |> assign_selected()
+    |> stream(:inquiries, rows, reset: true)
+  end
+
+  defp list_rows(assigns, offset) do
+    Inquiries.list_owner_inquiries(assigns.current_scope, assigns.filters, %{
+      limit: @page_size,
+      offset: offset
+    })
+  end
+
+  defp assign_count(socket) do
+    assign(
+      socket,
+      :inquiry_count,
+      Inquiries.count_owner_inquiries(socket.assigns.current_scope, socket.assigns.filters)
+    )
+  end
+
+  defp assign_selected(socket) do
+    selected =
+      selected_inquiry(
+        socket.assigns.current_scope,
+        socket.assigns.requested_id,
+        socket.assigns.first_inquiry_id
+      )
+
+    socket
     |> assign(:selected, selected)
     |> assign(:focus_detail?, requested?(selected, socket.assigns.requested_id))
-    |> assign(:filter_form, filter_form(socket.assigns.filters))
     |> assign(:status_form, status_form(selected))
-    |> stream(:inquiries, inquiries, reset: true)
   end
+
+  defp refresh_row(socket, nil, _selected), do: socket
+  defp refresh_row(socket, %Inquiry{id: id}, %Inquiry{id: id}), do: socket
+
+  defp refresh_row(socket, %Inquiry{id: id} = inquiry, _selected) do
+    cond do
+      not MapSet.member?(socket.assigns.loaded_inquiry_ids, id) ->
+        socket
+
+      matches_filters?(inquiry, socket.assigns.filters) ->
+        stream_insert(socket, :inquiries, inquiry)
+
+      true ->
+        socket
+        |> update(:loaded_inquiry_ids, &MapSet.delete(&1, id))
+        |> stream_delete(:inquiries, inquiry)
+    end
+  end
+
+  defp matches_filters?(%Inquiry{} = inquiry, %{
+         status: status,
+         property_id: property_id,
+         kind: kind
+       }) do
+    Enum.all?(
+      [{status, inquiry.status}, {property_id, inquiry.property_id}, {kind, inquiry.kind}],
+      fn {wanted, actual} -> is_nil(wanted) or wanted == actual end
+    )
+  end
+
+  defp first_id([]), do: nil
+  defp first_id([%Inquiry{id: id} | _rows]), do: id
 
   defp keep_reply_draft_for_same_inquiry(
          %{assigns: %{selected: %Inquiry{id: inquiry_id}, reply_form: _draft}} = socket,
@@ -391,16 +530,16 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
     |> push_patch(to: inquiries_path(socket.assigns.filters, inquiry_id))
   end
 
-  defp selected_inquiry(scope, requested_id, inquiries) when is_binary(requested_id) do
+  defp selected_inquiry(scope, requested_id, first_inquiry_id) when is_binary(requested_id) do
     Inquiries.get_owner_inquiry!(scope, requested_id)
   rescue
-    Ecto.NoResultsError -> selected_inquiry(scope, nil, inquiries)
+    Ecto.NoResultsError -> selected_inquiry(scope, nil, first_inquiry_id)
   end
 
-  defp selected_inquiry(_scope, _requested_id, []), do: nil
+  defp selected_inquiry(_scope, _requested_id, nil), do: nil
 
-  defp selected_inquiry(scope, _requested_id, [first | _inquiries]),
-    do: Inquiries.get_owner_inquiry!(scope, first.id)
+  defp selected_inquiry(scope, _requested_id, first_inquiry_id),
+    do: Inquiries.get_owner_inquiry!(scope, first_inquiry_id)
 
   defp requested?(%Inquiry{id: id}, requested_id), do: requested_id == Integer.to_string(id)
   defp requested?(nil, _requested_id), do: false
@@ -477,7 +616,48 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   end
 
   defp inquiry_title(%Inquiry{} = inquiry) do
-    "#{Measures.square_metres(inquiry.area_needed_m2)}, #{inquiry.move_in |> MoveIn.label() |> String.downcase()}"
+    [
+      Measures.square_metres(inquiry.area_needed_m2),
+      title_place(inquiry),
+      inquiry.move_in |> MoveIn.label() |> String.downcase()
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(", ")
+  end
+
+  defp title_place(%Inquiry{kind: :space_request, space_request: %SpaceRequest{} = request}),
+    do: SpaceRequest.place_label(request.voivodeship)
+
+  defp title_place(%Inquiry{kind: :visit_request, property: %Property{town: town}}), do: town
+  defp title_place(%Inquiry{}), do: nil
+
+  defp area_needed(%Inquiry{space_request: %SpaceRequest{} = request}) do
+    Enum.join(
+      [with_office_area(SpaceRequest.area_label(request), request) | requirement_labels(request)],
+      ", "
+    )
+  end
+
+  defp area_needed(%Inquiry{area_needed_m2: area_m2}), do: Measures.square_metres(area_m2)
+
+  defp space_request_facts(%Inquiry{
+         kind: :space_request,
+         space_request: %SpaceRequest{} = request
+       }),
+       do: SpaceRequest.parameter_facts(request)
+
+  defp space_request_facts(%Inquiry{}), do: []
+
+  defp with_office_area(area, %SpaceRequest{office_area_m2: office_area_m2})
+       when is_integer(office_area_m2) and office_area_m2 > 0,
+       do: "#{area} + #{Measures.square_metres(office_area_m2)} biura"
+
+  defp with_office_area(area, %SpaceRequest{}), do: area
+
+  defp requirement_labels(%SpaceRequest{} = space_request) do
+    space_request
+    |> SpaceRequest.requirement_keys()
+    |> Enum.map(&(&1 |> SpaceRequest.requirement_label() |> String.downcase()))
   end
 
   defp inquiry_subtitle(%Inquiry{} = inquiry) do
@@ -498,8 +678,8 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   defp author_label(:tenant), do: "Najemca"
   defp author_label(:owner), do: "Ty"
 
-  defp status_pill_classes(:new), do: "border border-dashed border-brand text-brand-strong"
+  defp status_pill_classes(:new), do: "border-[1.5px] border-brand bg-white text-brand-strong"
   defp status_pill_classes(:taken_up), do: "bg-brand-soft text-brand-strong"
   defp status_pill_classes(status) when status in [:qualified, :visit], do: "bg-ink text-white"
-  defp status_pill_classes(:closed), do: "border border-dashed border-border text-muted"
+  defp status_pill_classes(:closed), do: "border border-dashed border-muted bg-white text-ink"
 end

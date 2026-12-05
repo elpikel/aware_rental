@@ -263,7 +263,11 @@ defmodule AwareRentalWeb.FormComponents do
   defp button_size_classes(:small), do: "min-h-11 px-4 text-sm font-bold"
 
   defp button_variant_classes(:primary) do
-    "bg-brand text-ink shadow-sm hover:-translate-y-px hover:shadow-md focus-visible:outline-brand-strong"
+    [
+      "bg-brand text-brand-ink shadow-[0_6px_16px_color-mix(in_srgb,var(--color-brand)_35%,transparent)]",
+      "hover:-translate-y-px hover:shadow-[0_8px_20px_color-mix(in_srgb,var(--color-brand)_45%,transparent)]",
+      "focus-visible:outline-brand-strong"
+    ]
   end
 
   defp button_variant_classes(:secondary) do

@@ -170,22 +170,225 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     refute has_element?(view, "[data-role='availability-confirmed']")
   end
 
-  test "the key facts show total and available area, base rent, smallest Unit, clear height and type",
+  test "the key facts show each value above its caption: total and available area, base rent, smallest Unit, clear height and type",
        %{conn: conn} do
     property = property_fixture(full_property_attrs())
 
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
     assert key_facts(view) == [
-             %{label: "Powierzchnia całkowita", value: "46#{@nbsp}751#{@nbsp}m²"},
+             %{value: "46#{@nbsp}751#{@nbsp}m²", caption: "Powierzchnia całkowita"},
              %{
-               label: "Dostępna powierzchnia",
-               value: "2#{@nbsp}380#{@nbsp}m², plus 173#{@nbsp}m² biura"
+               value: "2#{@nbsp}380#{@nbsp}m²",
+               caption: "Magazyn od zaraz, plus 173#{@nbsp}m² biura"
              },
-             %{label: "Czynsz bazowy za m² miesięcznie", value: "4,50#{@nbsp}€"},
-             %{label: "Najmniejszy moduł", value: "od 1#{@nbsp}000#{@nbsp}m²"},
-             %{label: "Wysokość składowania", value: "12,5#{@nbsp}m"},
-             %{label: "Typ obiektu", value: "Lekka produkcja"}
+             %{value: "4,50#{@nbsp}€", caption: "Czynsz bazowy za m² miesięcznie"},
+             %{value: "od 1#{@nbsp}000#{@nbsp}m²", caption: "Najmniejszy moduł"},
+             %{value: "12,5#{@nbsp}m", caption: "Wysokość składowania, posadzka 5#{@nbsp}t/m²"},
+             %{value: "Lekka produkcja", caption: "Typ obiektu"}
+           ]
+  end
+
+  test "the available area of a Property available now is the marked key fact", %{conn: conn} do
+    property = property_fixture(full_property_attrs())
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert ids(view, "#key-facts [data-available-now]") == ["key-fact-available-area"]
+  end
+
+  test "a Property not available now captions its available area plainly, with the offices, and marks no key fact",
+       %{conn: conn} do
+    property =
+      property_fixture(%{
+        status: :under_construction,
+        total_area_m2: 30_000,
+        available_area_m2: 12_000,
+        office_area_m2: 400,
+        clear_height_m: "11"
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert %{
+             value: "12#{@nbsp}000#{@nbsp}m²",
+             caption: "Dostępna powierzchnia, plus 400#{@nbsp}m² biura"
+           } =
+             Enum.at(key_facts(view), 1)
+
+    assert %{value: "11#{@nbsp}m", caption: "Wysokość składowania"} =
+             Enum.find(key_facts(view), &(&1.value == "11#{@nbsp}m"))
+
+    assert ids(view, "#key-facts [data-available-now]") == []
+  end
+
+  test "the first distance of a Property is its sixth key fact, captioned with the place as the Owner wrote it, and the type moves to Dane techniczne",
+       %{conn: conn} do
+    property =
+      property_fixture(
+        Map.put(full_property_attrs(), :distances, [
+          %{place: "Autostrada A2, węzeł Pruszków", distance: "1,5 km"},
+          %{place: "Centrum Warszawy", distance: "22 km"}
+        ])
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert List.last(key_facts(view)) == %{
+             value: "1,5 km",
+             caption: "Autostrada A2, węzeł Pruszków"
+           }
+
+    assert length(key_facts(view)) == 6
+    assert has_element?(view, "#key-fact-distance")
+    refute has_element?(view, "#key-fact-property-type")
+
+    assert %{label: "Typ obiektu", value: "Lekka produkcja"} =
+             List.first(section_rows(view, "technical"))
+  end
+
+  test "without distances Typ obiektu is the sixth key fact and also the first row of Dane techniczne",
+       %{conn: conn} do
+    property = property_fixture(full_property_attrs())
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert List.last(key_facts(view)) == %{value: "Lekka produkcja", caption: "Typ obiektu"}
+
+    assert %{label: "Typ obiektu", value: "Lekka produkcja"} =
+             List.first(section_rows(view, "technical"))
+  end
+
+  test "a Property without a type has no Typ obiektu row", %{conn: conn} do
+    property = property_fixture(%{property_type: nil, clear_height_m: "10"})
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    refute Enum.any?(section_rows(view, "technical"), &(&1.label == "Typ obiektu"))
+    refute has_element?(view, "#key-fact-property-type")
+  end
+
+  test "the headline is shown above the description", %{conn: conn} do
+    property =
+      property_fixture(
+        Map.put(full_property_attrs(), :headline, "Blisko Warszawy, przy drodze do reszty kraju")
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert text(view, "#description h2#description-headline") ==
+             "Blisko Warszawy, przy drodze do reszty kraju"
+
+    assert text(view, "#description [data-role='description']") == "Dwa budynki klasy A."
+  end
+
+  test "a Property without a headline shows no headline", %{conn: conn} do
+    property = property_fixture(full_property_attrs())
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    refute has_element?(view, "#description-headline")
+    assert text(view, "#description h2") == "Opis"
+  end
+
+  test "the buildings are listed under Powierzchnia after Najmniejszy moduł", %{conn: conn} do
+    property =
+      property_fixture(
+        Map.merge(full_property_attrs(), %{
+          status: :under_construction,
+          completion_date: ~D[2027-06-30],
+          buildings: [
+            %{name: "Budynek A", area_m2: 33_700},
+            %{name: "Budynek B", area_m2: 13_051}
+          ]
+        })
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert section_rows(view, "areas") == [
+             %{label: "Całkowita", value: "46#{@nbsp}751#{@nbsp}m²"},
+             %{label: "Dostępna", value: "2#{@nbsp}380#{@nbsp}m²"},
+             %{label: "Biuro w komplecie", value: "173#{@nbsp}m²"},
+             %{label: "Najmniejszy moduł", value: "1#{@nbsp}000#{@nbsp}m²"},
+             %{label: "Budynek A", value: "33#{@nbsp}700#{@nbsp}m²"},
+             %{label: "Budynek B", value: "13#{@nbsp}051#{@nbsp}m²"},
+             %{label: "Termin oddania", value: "30.06.2027"}
+           ]
+  end
+
+  test "the total area is captioned with the number of buildings from two buildings up",
+       %{conn: conn} do
+    captions =
+      for count <- 0..3 do
+        buildings = Enum.map(1..count//1, &%{name: "Budynek #{&1}", area_m2: 1_000})
+        property = property_fixture(%{total_area_m2: 12_000, buildings: buildings})
+
+        {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+        view |> key_facts() |> List.first() |> Map.fetch!(:caption)
+      end
+
+    assert captions == [
+             "Powierzchnia całkowita",
+             "Powierzchnia całkowita",
+             "Łącznie w 2 budynkach",
+             "Łącznie w 3 budynkach"
+           ]
+  end
+
+  test "office fit-out and intended use are rows of Warunki najmu", %{conn: conn} do
+    property =
+      property_fixture(
+        Map.merge(full_property_attrs(), %{
+          office_fit_out: "Aranżacja pod najemcę",
+          intended_use: "Magazyn, lekka produkcja"
+        })
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert section_rows(view, "lease-terms") == [
+             %{label: "Czynsz bazowy", value: "4,50#{@nbsp}€/m²/mies."},
+             %{label: "Opłata eksploatacyjna", value: "6,20#{@nbsp}zł/m²/mies."},
+             %{label: "Najkrótsza umowa", value: "3 lata"},
+             %{label: "Biura", value: "Aranżacja pod najemcę"},
+             %{label: "Przeznaczenie", value: "Magazyn, lekka produkcja"}
+           ]
+  end
+
+  test "a Property without office fit-out or intended use leaves both rows out", %{conn: conn} do
+    property = property_fixture(full_property_attrs())
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    labels = view |> section_rows("lease-terms") |> Enum.map(& &1.label)
+    refute "Biura" in labels
+    refute "Przeznaczenie" in labels
+  end
+
+  test "Gdzie to jest lists the distances after Adres, each place with its distance",
+       %{conn: conn} do
+    property =
+      property_fixture(
+        Map.put(full_property_attrs(), :distances, [
+          %{place: "Autostrada A2, węzeł Pruszków", distance: "1,5 km"},
+          %{place: "Centrum Warszawy", distance: "22 km"},
+          %{place: "Lotnisko Chopina", distance: "19 km"},
+          %{place: "Kolej", distance: "Stacja w pobliżu"}
+        ])
+      )
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert section_rows(view, "location") == [
+             %{label: "Adres", value: "ul. Żytnia 67, Pruszków"},
+             %{label: "Autostrada A2, węzeł Pruszków", value: "1,5 km"},
+             %{label: "Centrum Warszawy", value: "22 km"},
+             %{label: "Lotnisko Chopina", value: "19 km"},
+             %{label: "Kolej", value: "Stacja w pobliżu"},
+             %{label: "Miejscowość", value: "Pruszków"},
+             %{label: "Województwo", value: "mazowieckie"}
            ]
   end
 
@@ -201,9 +404,9 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
     assert key_facts(view) == [
-             %{label: "Powierzchnia całkowita", value: "12#{@nbsp}000#{@nbsp}m²"},
-             %{label: "Dostępna powierzchnia", value: "Na zapytanie"},
-             %{label: "Czynsz bazowy za m² miesięcznie", value: "Na zapytanie"}
+             %{value: "12#{@nbsp}000#{@nbsp}m²", caption: "Powierzchnia całkowita"},
+             %{value: "Na zapytanie", caption: "Magazyn od zaraz"},
+             %{value: "Na zapytanie", caption: "Czynsz bazowy za m² miesięcznie"}
            ]
 
     assert section_rows(view, "areas") == [
@@ -235,12 +438,13 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     assert section_rows(view, "areas") == [
              %{label: "Całkowita", value: "46#{@nbsp}751#{@nbsp}m²"},
-             %{label: "Dostępna", value: "2#{@nbsp}380#{@nbsp}m²"},
-             %{label: "Biura", value: "173#{@nbsp}m²"},
+             %{label: "Magazyn dostępny od zaraz", value: "2#{@nbsp}380#{@nbsp}m²"},
+             %{label: "Biuro w komplecie", value: "173#{@nbsp}m²"},
              %{label: "Najmniejszy moduł", value: "1#{@nbsp}000#{@nbsp}m²"}
            ]
 
     assert section_rows(view, "technical") == [
+             %{label: "Typ obiektu", value: "Lekka produkcja"},
              %{label: "Wysokość składowania", value: "12,5#{@nbsp}m"},
              %{label: "Siatka słupów", value: "12 × 22,5 m"},
              %{label: "Nośność posadzki", value: "5#{@nbsp}t/m²"},
@@ -285,6 +489,25 @@ defmodule AwareRentalWeb.PropertyLiveTest do
              bbox: [20.81, 52.17, 20.81, 52.17],
              selected: point
            }
+  end
+
+  test "a Property not available now names its available area Dostępna under Powierzchnia",
+       %{conn: conn} do
+    property =
+      property_fixture(%{
+        status: :planned,
+        total_area_m2: 30_000,
+        available_area_m2: 12_000,
+        office_area_m2: 400
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert section_rows(view, "areas") == [
+             %{label: "Całkowita", value: "30#{@nbsp}000#{@nbsp}m²"},
+             %{label: "Dostępna", value: "12#{@nbsp}000#{@nbsp}m²"},
+             %{label: "Biuro w komplecie", value: "400#{@nbsp}m²"}
+           ]
   end
 
   test "a Property under construction with a completion date shows it under Powierzchnia",
@@ -384,12 +607,40 @@ defmodule AwareRentalWeb.PropertyLiveTest do
              "Trafiło do działu najmu Panattoni. Odpowiedź przyjdzie na podany e-mail."
 
     assert attribute(view, "#sent-back-to-map", "href") == "/?nieruchomosc=#{property.id}"
+    assert text(view, "#sent-back-to-map") == "Wróć do mapy"
+    assert text(view, "#send-another") == "Wyślij kolejne zapytanie"
+
+    assert_no_email_sent()
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(
       to: [{"", "anna@firma.pl"}],
       cc: [{"", "doradca@cbre.pl"}],
       subject: "Twoje zapytanie o Panattoni Park Pruszków VI"
     )
+  end
+
+  test "the contact form asks for name, company, work email, area, move-in, adviser email and message in that order",
+       %{conn: conn} do
+    property = property_fixture()
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert ids(
+             view,
+             "#inquiry-form input:not([type='hidden']), #inquiry-form select, #inquiry-form textarea"
+           ) ==
+             [
+               "inquiry_name",
+               "inquiry_company",
+               "inquiry_email",
+               "inquiry_area_needed_m2",
+               "inquiry_move_in",
+               "inquiry_advisor_email",
+               "inquiry_message"
+             ]
+
+    assert ids(view, "#inquiry-form button[type='submit']") == ["send-inquiry", "request-visit"]
   end
 
   test "the form has an optional message field limited to the stored length", %{conn: conn} do
@@ -420,6 +671,8 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     assert [%Message{author: :tenant, body: "Czy jest rampa?\nPilne."}] =
              Repo.all(Message)
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(
       to: [{"", "anna@firma.pl"}],
@@ -452,6 +705,8 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     |> put_submitter("#send-inquiry")
     |> render_submit()
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(to: [{"", "anna@firma.pl"}])
 
     assert_email_sent(
@@ -479,6 +734,8 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     assert [%Inquiry{}] = Repo.all(Inquiry)
     assert has_element?(view, "#inquiry-sent")
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(to: [{"", "anna@firma.pl"}])
     refute_email_sent()
   end
@@ -499,6 +756,8 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     assert text(view, "#inquiry-sent [data-role='sent-message']") ==
              "Dział najmu Panattoni zaproponuje termin wizyty na podany e-mail."
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(subject: "Twoja prośba o wizytę: Panattoni Park Pruszków VI")
   end
@@ -698,7 +957,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
   end
 
   @tag :tmp_dir
-  test "a Property with photos shows the main photo in the hero, the gallery in order and the map under Gdzie to jest",
+  test "a Property with photos shows the first photo in the hero, the other photos in the gallery and the map under Gdzie to jest",
        %{conn: conn, tmp_dir: tmp_dir} do
     property = property_with_photos(tmp_dir, 3)
     [first, second, third] = property.photos
@@ -711,7 +970,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     assert text(view, "#photos-cta") == "Zobacz zdjęcia"
 
     assert gallery(view) ==
-             Enum.map(Enum.with_index([first, second, third], 1), fn {photo, number} ->
+             Enum.map([{second, 2}, {third, 3}], fn {photo, number} ->
                %{
                  src: "/uploads/#{photo.storage_key}",
                  alt: "Park Foto: zdjęcie #{number}",
@@ -731,7 +990,67 @@ defmodule AwareRentalWeb.PropertyLiveTest do
              "#location #property-location-map[phx-hook='PropertyMap'][phx-update='ignore']"
            )
 
+    assert attribute(view, "#location #property-location-map", "data-initial-view") == "country"
     refute has_element?(view, "#property-hero #property-location-map")
+  end
+
+  @tag :tmp_dir
+  test "a Property with four photos shows the first in the hero and the other three in the gallery",
+       %{conn: conn, tmp_dir: tmp_dir} do
+    property = property_with_photos(tmp_dir, 4)
+    [first | others] = property.photos
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert attribute(view, "#hero-photo img", "src") == "/uploads/#{first.storage_key}"
+
+    assert Enum.map(gallery(view), & &1.src) ==
+             Enum.map(others, &"/uploads/#{&1.storage_key}")
+
+    assert ids(view, "#gallery button") == [
+             "gallery-photo-1",
+             "gallery-photo-2",
+             "gallery-photo-3"
+           ]
+
+    assert attribute(view, "#photos-cta", "href") == "#zdjecia"
+
+    view |> element("#gallery-photo-3") |> render_click()
+    assert text(view, "#photo-viewer-counter") == "4 / 4"
+  end
+
+  @tag :tmp_dir
+  test "a Property with two photos shows the second alone in the gallery", %{
+    conn: conn,
+    tmp_dir: tmp_dir
+  } do
+    property = property_with_photos(tmp_dir, 2)
+    [_first, second] = property.photos
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert Enum.map(gallery(view), & &1.src) == ["/uploads/#{second.storage_key}"]
+    assert attribute(view, "#photos-cta", "href") == "#zdjecia"
+  end
+
+  @tag :tmp_dir
+  test "a Property with a single photo has no gallery and Zobacz zdjęcia opens the photo full size",
+       %{conn: conn, tmp_dir: tmp_dir} do
+    property = property_with_photos(tmp_dir, 1)
+    [photo] = property.photos
+
+    {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
+
+    assert attribute(view, "#hero-photo img", "src") == "/uploads/#{photo.storage_key}"
+    refute has_element?(view, "#zdjecia")
+    refute has_element?(view, "#gallery")
+    assert text(view, "#photos-cta") == "Zobacz zdjęcia"
+    assert attribute(view, "#photos-cta", "href") == nil
+
+    view |> element("#photos-cta") |> render_click()
+
+    assert text(view, "#photo-viewer-counter") == "1 / 1"
+    assert attribute(view, "#photo-viewer-image", "src") == "/uploads/#{photo.storage_key}"
   end
 
   test "a Property without photos keeps the map in the hero, with no gallery and no Zobacz zdjęcia",
@@ -741,6 +1060,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
     assert has_element?(view, "#property-hero #property-location-map")
+    assert attribute(view, "#property-hero #property-location-map", "data-initial-view") == nil
     refute has_element?(view, "#location #property-location-map")
     refute has_element?(view, "#zdjecia")
     refute has_element?(view, "#photos-cta")
@@ -800,7 +1120,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
-    view |> element("#gallery-photo-0") |> render_click()
+    view |> element("#hero-photo") |> render_click()
 
     view |> element("#photo-viewer") |> render_keydown(%{"key" => "ArrowRight"})
     assert text(view, "#photo-viewer-counter") == "2 / 2"
@@ -827,7 +1147,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
-    for opener <- ["#hero-photo", "#gallery-photo-0", "#gallery-photo-1"] do
+    for opener <- ["#hero-photo", "#gallery-photo-1"] do
       assert [["push_focus", %{}] | _push] = js_commands(view, opener, "phx-click")
     end
 
@@ -1208,7 +1528,20 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     |> render()
     |> LazyHTML.from_fragment()
     |> LazyHTML.query("[data-role='key-fact']")
-    |> Enum.map(&label_and_value/1)
+    |> Enum.map(fn node ->
+      %{
+        value: node |> LazyHTML.query("[data-role='value']") |> squished_text(),
+        caption: node |> LazyHTML.query("[data-role='caption']") |> squished_text()
+      }
+    end)
+  end
+
+  defp ids(view, selector) do
+    view
+    |> render()
+    |> LazyHTML.from_document()
+    |> LazyHTML.query(selector)
+    |> LazyHTML.attribute("id")
   end
 
   defp section_rows(view, section_id) do

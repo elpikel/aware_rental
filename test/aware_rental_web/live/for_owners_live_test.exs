@@ -116,6 +116,9 @@ defmodule AwareRentalWeb.ForOwnersLiveTest do
     refute has_element?(view, "#panel-link")
     assert has_element?(view, "#owner-login-link")
 
+    assert_no_email_sent()
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       to: [{"", "zespol@awarerental.example"}],
       subject: "Nowe zgłoszenie właściciela"
@@ -245,6 +248,8 @@ defmodule AwareRentalWeb.ForOwnersLiveTest do
     assert text(view, "#call-done [data-role='done-message']") == "Oddzwonimy na podany numer."
     assert attribute(view, "#call-done", "role") == "status"
     assert Repo.aggregate(User, :count) == 0
+    assert_no_email_sent()
+    Oban.drain_queue(queue: :mailers)
     assert_email_sent(to: [{"", "zespol@awarerental.example"}], subject: "Prośba o rozmowę")
   end
 

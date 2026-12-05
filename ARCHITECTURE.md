@@ -9,7 +9,7 @@ One Phoenix 1.8 application (`:aware_rental`), served by Bandit, with PostgreSQL
 - Tenants use the public pages without an account: the search with a map, the Property page with its Inquiry form, and the Space Request form.
 - Owner Users sign in to the panel under `/panel`: occupancy and offers, Inquiries, Demand, missing rents, the Add a Property form and the data sources (file import and API key).
 - An Owner's own system sends Unit changes to a small JSON API under `/api/v1`.
-- There is no job queue and no server-side call to an external HTTP service. Email goes out through Swoosh; photos are stored on local disk; map tiles are fetched by the browser.
+- Emails and Space Request matching run in Oban background jobs inside the app; there is no server-side call to an external HTTP service. Email goes out through Swoosh; photos are stored on local disk; map tiles are fetched by the browser.
 
 ```mermaid
 flowchart LR
@@ -98,8 +98,10 @@ flowchart LR
 | Path | Holds |
 |---|---|
 | `lib/aware_rental/` | Contexts (`AwareRental.*`), each with its schemas in a folder of the same name |
+| `lib/aware_rental/workers/` | Oban workers (`AwareRental.Workers.*`), one per file |
 | `lib/aware_rental_web/` | Router, endpoint, plugs, controllers, LiveViews (`live/`, panel pages in `live/panel/`), components |
 | `lib/mix/tasks/` | `mix aware_rental.approve_owner` |
+| `lib/aware_rental/release.ex`, `rel/overlays/bin/` | Release tasks (`migrate/0`, `rollback/2`, `approve_owner/1`) and the release scripts `server`, `migrate`, `approve_owner` |
 | `priv/repo/migrations/` | Migrations; generate with `mix ecto.gen.migration` |
 | `priv/repo/seeds.exs`, `priv/repo/seeds/` | Example data for dev and test only |
 | `assets/` | `js/app.js`, `js/hooks/`, `css/app.css`, `css/tokens.css`, `vendor/` |
@@ -108,7 +110,7 @@ flowchart LR
 
 ### Supervision tree
 
-`AwareRental.Application` starts, in order: `AwareRentalWeb.Telemetry`, `AwareRental.Repo`, `DNSCluster`, `Phoenix.PubSub` (`AwareRental.PubSub`), the `Task.Supervisor` `AwareRental.Imports.ReaderSupervisor` (`max_children: 4`), `AwareRentalWeb.Endpoint`.
+`AwareRental.Application` starts, in order: `AwareRentalWeb.Telemetry`, `AwareRental.Repo`, `Oban` (config `config :aware_rental, Oban`), `DNSCluster`, `Phoenix.PubSub` (`AwareRental.PubSub`), the `Task.Supervisor` `AwareRental.Imports.ReaderSupervisor` (`max_children: 4`), `AwareRentalWeb.Endpoint`.
 
 ## Contexts
 
@@ -117,9 +119,9 @@ The web layer calls contexts and never the Repo. Functions that act for a signed
 | Context | Owns | Public entry points | Calls |
 |---|---|---|---|
 | `AwareRental.Properties` | `Property` (`properties`), `Unit` (`units`), `Photo` (`property_photos`); the search `Filter` (embedded); the `Rate` and `Month` Ecto types | Search: `list_properties/2`, `get_property!/1`, `record_view/1`, `list_sitemap_entries/1`. Owner's panel: `list_owner_properties/1`, `list_owner_offers/2`, `owner_summary/1`, `confirm_availability/3`, `set_completion_date/3`, `set_base_rent/3`. Drafts and publishing: `save_draft/2`, `update_property/3`, `publish_property/3`, `delete_draft/2`. Units: `create_unit/3`, `update_unit/3`, `delete_unit/2`, `import_units/3`. Photos: `add_photo/3`, `move_photo/3`, `delete_photo/2`. Matching: `best_matches_for/1` | `Storage` |
-| `AwareRental.Inquiries` | `Inquiry` (`inquiries`), `Message` (`inquiry_messages`) | Tenant: `prefilled_inquiry/2`, `create_inquiry/3`. Matching: `create_for_space_request/2`. Owner's panel: `list_owner_inquiries/2`, `get_owner_inquiry!/2`, `reply/3`, `propose_visit/2`, `set_status/3`, `owner_counts/1`, `list_owner_matched_requests/2` | `Properties`, `Accounts`, `Mailer` |
-| `AwareRental.SpaceRequests` | `SpaceRequest` (`space_requests`) | `from_filter/1`, `create_space_request/2`, `demand_summary/2` | `Inquiries`, `Mailer` |
-| `AwareRental.Accounts` | `User` (`users`), `UserToken` (`users_tokens`), `CallRequest` (`call_requests`); `OwnerRegistration` (embedded form); `Scope` (struct). It also inserts the `Owner` row at registration | Registration: `register_owner_user/1`, `create_call_request/1`. Approval: `approve_user/2`. Sign-in: `get_user_by_email_and_password/2`, session token functions. Password links: `request_password_reset/2`, `get_user_by_set_password_token/1`, `set_user_password/2`. `list_owner_user_emails/1` | `Mailer` |
+| `AwareRental.Inquiries` | `Inquiry` (`inquiries`), `Message` (`inquiry_messages`) | Tenant: `prefilled_inquiry/2`, `create_inquiry/3`. Matching: `create_for_space_request/2`. Owner's panel: `list_owner_inquiries/2`, `get_owner_inquiry!/2`, `reply/3`, `propose_visit/2`, `set_status/3`, `owner_counts/1`, `list_owner_matched_requests/2`. Jobs: `deliver_email/1` | `Properties`, `Accounts`, `Mailer`; enqueues `Workers.DeliverInquiryEmail` |
+| `AwareRental.SpaceRequests` | `SpaceRequest` (`space_requests`) | `from_filter/1`, `create_space_request/2`, `demand_summary/2`. Jobs: `get_space_request/1`, `deliver_copy/1` | `Mailer`; enqueues `Workers.DeliverSpaceRequestCopy` and `Workers.MatchSpaceRequest` (which calls `Inquiries`) |
+| `AwareRental.Accounts` | `User` (`users`), `UserToken` (`users_tokens`), `CallRequest` (`call_requests`); `OwnerRegistration` (embedded form); `Scope` (struct). It also inserts the `Owner` row at registration | Registration: `register_owner_user/1`, `create_call_request/1`. Approval: `approve_user/2`. Sign-in: `get_user_by_email_and_password/2`, session token functions. Password links: `request_password_reset/2`, `get_user_by_set_password_token/1`, `set_user_password/2`. Owner users: `list_owner_user_ids/1`, `get_owner_user_email/2`. Jobs: `deliver_team_email/1` | `Mailer`; enqueues `Workers.DeliverTeamEmail` |
 | `AwareRental.Imports` | `Import` (`imports`); `Columns` and `Row` (parsing) | `read_file/1`, `preview/3`, `apply/4` (file), `apply_units/2` (API), `list_imports/1` | `Properties`, `CSV`, `Xlsx` |
 | `AwareRental.ApiKeys` | `ApiKey` (`api_keys`) | `create_key/1`, `revoke_key/1`, `active_key/1`, `authenticate/1` | none |
 | `AwareRental.Storage` | Photo files on disk | `store/2`, `delete/1`, `url/1` | none |
@@ -130,7 +132,7 @@ Notes on behaviour that crosses contexts:
 
 - **Units and a Property's figures.** Every Unit write goes through `Properties` in a transaction that locks the Property and recalculates its `available_area_m2` and `smallest_unit_m2` from its available Units. The search reads those plain columns.
 - **Drafts.** A Property without `published_at` is a Draft: only `name` is required, and it is invisible to every public query. Publishing requires name, town, Voivodeship, status, total area and a map position; a database check constraint (`properties_published_complete`) enforces the same.
-- **Space Request matching.** `SpaceRequests.create_space_request/2` stores the request, emails a copy to the Tenant, then calls `Inquiries.create_for_space_request/2` once. That asks `Properties.best_matches_for/1` for one published Property per Owner (the smallest with enough area, in the request's Voivodeship or anywhere for a nationwide request) and inserts one Inquiry of kind `space_request` on each. A matching failure is logged and does not undo the stored request.
+- **Space Request matching.** `SpaceRequests.create_space_request/2` stores the request and, in the same transaction, enqueues the Tenant's copy and a `Workers.MatchSpaceRequest` job. The job calls `Inquiries.create_for_space_request/2`, which asks `Properties.best_matches_for/1` for one published Property per Owner (the smallest with enough area, in the request's Voivodeship or anywhere for a nationwide request) and inserts one Inquiry of kind `space_request` on each, skipping Owners already matched for that request, with its Owner notification jobs. A matching failure is logged and retried by the job; it never undoes the stored request.
 - **Imports and the Units API share one planner.** `Imports` turns file rows or API units into a plan (Units to add, Units to change, row errors) against the Owner's Properties, matched by Property name and Unit label, and applies it through `Properties.import_units/3`. An applied plan is recorded as one `imports` row.
 - **Hidden company.** When a Tenant hides the company, `Inquiry.tenant_label/1` and `Inquiry.tenant_contact/1` give the Owner "Firma ukryta" and no name or email, in the list, the detail, the export and the notification email.
 
@@ -163,13 +165,13 @@ One router, `lib/aware_rental_web/router.ex`. `.claude/project.md` lists every r
 | `:api` | Accepts JSON, adds `noindex`, and `Plugs.RequireJsonBody` answers 415 to a POST, PUT or PATCH whose body is not `application/json` |
 | `:api_key` | `AwareRentalWeb.ApiAuth`: reads `Authorization: Bearer <key>`, resolves it through `ApiKeys.authenticate/1` and assigns an Owner-only `@current_scope` (`user: nil`); every failure is the same 401 |
 
-The endpoint caps JSON bodies at 2 MB and renders errors under `/api/` as JSON (`AwareRentalWeb.ErrorJSON`, shape `{"error": {"code", "message"}}`). Browser errors use the Polish 404 and 500 pages of `AwareRentalWeb.ErrorHTML`. An address that names nothing (such as an unknown Voivodeship) raises `AwareRentalWeb.NotFoundError`.
+Before any of these, the endpoint answers `GET /up` with `200 ok` (`Plugs.HealthCheck`, the hosting platform's health check; no session, router or database), then serves `/uploads/` (`Plugs.Uploads`) and static files. The endpoint caps JSON bodies at 2 MB and renders errors under `/api/` as JSON (`AwareRentalWeb.ErrorJSON`, shape `{"error": {"code", "message"}}`). Browser errors use the Polish 404 and 500 pages of `AwareRentalWeb.ErrorHTML`. An address that names nothing (such as an unknown Voivodeship) raises `AwareRentalWeb.NotFoundError`.
 
 ### Authentication and access rules
 
 - **Public pages** need no account. `live_session :public` mounts `@current_scope` (`on_mount {UserAuth, :mount_current_scope}`) only so the header can show the panel link.
 - **Sign-in** is work email and password (ADR-0002). The `UserLive.Login` form posts to `UserSessionController.create/2`, which stores a session token in `users_tokens` and in the cookie session. A session token is valid for 14 days and is reissued after 7. A wrong password, an unknown email and an unapproved account get the same answer.
-- **Approval.** `ForOwnersLive` registers an Owner and an unapproved user and emails the team. `mix aware_rental.approve_owner EMAIL` sets `approved_at` and emails a set-password link. Only approved users can sign in, and the session lookup checks approval on every request.
+- **Approval.** `ForOwnersLive` registers an Owner and an unapproved user and emails the team. `mix aware_rental.approve_owner EMAIL` (in a release `bin/approve_owner EMAIL`, both through `AwareRental.Release.run_owner_approval/1`) sets `approved_at` and emails a set-password link. The team's registration email shows the command from `config :aware_rental, :approve_owner_command`, with the address in single quotes; registration only accepts emails of letters, digits and `. _ % + -`, so the quoted address cannot break out of the shell command. Only approved users can sign in, and the session lookup checks approval on every request.
 - **Password links** (`/haslo/:token`) come from approval and from `/haslo/nowe`. Only a hash of the token is stored; a link expires after `:password_link_validity_hours` (24) and setting a password deletes all of the user's tokens and disconnects their live sessions.
 - **Panel.** Every `/panel` route passes `:require_authenticated_user`, and `live_session :owner_panel` repeats the check on mount (`on_mount {UserAuth, :require_authenticated}`). Panel LiveViews and CSV controllers pass `@current_scope` to the contexts, which return only that Owner's Properties, Units, photos, Inquiries, imports and API key.
 - **API.** `/api/v1` requires a valid, unrevoked API key and acts only for that key's Owner. Only the SHA-256 hash of a key is stored; an Owner has at most one active key.
@@ -177,11 +179,25 @@ The endpoint caps JSON bodies at 2 MB and renders errors under `/api/` as JSON (
 
 ## Background work
 
-There is no job queue and no scheduled work. Everything runs inside the request or the LiveView process that asked for it:
+### Background jobs
 
-- Emails are delivered inline. A failed delivery is logged and not retried; the action that triggered it still succeeds (the one exception: `approve_user/2` reports an undelivered link, and the Mix task asks to run it again).
-- A Space Request is matched to Properties once, in the call that stores it.
-- **The supervised import reader.** `Imports.read_file/1` reads an uploaded CSV or `.xlsx` file in a separate process started under `AwareRental.Imports.ReaderSupervisor`, because a spreadsheet can be crafted to exhaust memory. The reader is killed above a heap limit or after a time limit (`config :aware_rental, AwareRental.Imports`: `reader_max_heap_bytes` 256 MB, `reader_timeout_ms` 15 s), and the caller waits for its answer. At most four files are read at once; a fifth upload is told to try again.
+Emails and Space Request matching run in Oban jobs inside the app (Postgres table `oban_jobs`, no extra process to start), so forms answer at once and a failed email retries on its own. Queues: `mailers` (5 at once) and `matching` (2). The Pruner plugin deletes finished jobs after 7 days. The Lifeline plugin puts a job stuck in `executing` for 30 minutes (its node was killed or a deploy outlasted the shutdown grace period) back in the queue, so a rescued email may be delivered twice. Tests use `testing: :manual`: jobs are only inserted, and tests run them with `Oban.Testing` (`perform_job/2`, `assert_enqueued/1`) or `Oban.drain_queue/1`.
+
+| Worker | Queue | Args | Does |
+|---|---|---|---|
+| `Workers.DeliverInquiryEmail` | `mailers` | `inquiry_id`, `email` (`tenant_confirmation`, `owner_notification` with `user_id` and `panel_url`, `reply` with `message_id`) | `Inquiries.deliver_email/1`: loads the Inquiry and builds the email with `Inquiries.Notifier`, so the hidden company stays hidden |
+| `Workers.DeliverTeamEmail` | `mailers` | `email` (`owner_registration` with `user_id`, `call_request` with `call_request_id`) | `Accounts.deliver_team_email/1` through `Accounts.TeamNotifier` |
+| `Workers.DeliverSpaceRequestCopy` | `mailers` | `space_request_id` | `SpaceRequests.deliver_copy/1` |
+| `Workers.MatchSpaceRequest` | `matching` | `space_request_id`, `panel_url` | Matches the Space Request and enqueues the Owner notifications; running it again gives no Owner a second Inquiry for the same Space Request |
+
+- One job per email, so a failed delivery retries alone. Every job has `max_attempts: 5` and is unique on its args for 5 minutes. A record deleted meanwhile, or a confirmation job for an Inquiry that is not from the form, cancels the job, and so do unknown or incomplete args; a delivery or matching error is logged and returned through `AwareRental.JobResult`, so Oban retries it. `AwareRental.Jobs.insert_each/1` inserts a list of jobs one by one (uniqueness needs `Oban.insert/1`).
+- Jobs are inserted in the transaction that creates the record: there is no stored Inquiry without its jobs and no job for a rolled-back one.
+- Args hold ids and fixed strings only, never email bodies, addresses, names or tokens; the email is built from the records at delivery time. The one URL, `panel_url`, is the panel address the web layer builds from the endpoint (`url(~p"/panel/zapytania")`) and passes in, as it passes the set-password link function to `Accounts`: absolute URLs come only from the endpoint's config, which the domain does not read.
+- **Stays inline:** the set-password email (approval and reset). Its link carries a secret token, which must not sit in a job row; `approve_user/2` still reports an undelivered link and the Mix task asks to run it again.
+
+### The supervised import reader
+
+`Imports.read_file/1` reads an uploaded CSV or `.xlsx` file in a separate process started under `AwareRental.Imports.ReaderSupervisor`, because a spreadsheet can be crafted to exhaust memory. The reader is killed above a heap limit or after a time limit (`config :aware_rental, AwareRental.Imports`: `reader_max_heap_bytes` 256 MB, `reader_timeout_ms` 15 s), and the caller waits for its answer. At most four files are read at once; a fifth upload is told to try again.
 
 ## Data
 
@@ -200,6 +216,7 @@ PostgreSQL through `AwareRental.Repo`. No table prefixes, no views, no external 
 | `inquiry_messages` | `Inquiries` | The messages of an Inquiry: author (`tenant` or `owner`), the writing user, body |
 | `space_requests` | `SpaceRequests` | Space Requests: the space needed and the Tenant's contact data; `voivodeship` null means all of Poland |
 | `imports` | `Imports` | Import history: Owner, source (`file` or `api`), file name, counts of Units added and changed and rows with errors |
+| `oban_jobs` | Oban (`Workers.*`) | Background jobs: worker, queue, args (ids only), state, attempts, errors; finished jobs pruned after 7 days |
 | `api_keys` | `ApiKeys` | API Keys: Owner, token hash, shown prefix, `last_used_at`, `revoked_at` (one unrevoked key per Owner) |
 
 Voivodeships are code, not a table: `AwareRental.Voivodeships` lists the 16 and schemas use them as `Ecto.Enum` values (ADR-0001, `docs/MEMORY.md`).
@@ -213,12 +230,12 @@ No context defines a behaviour for an external service and the tests use no mock
 | Service | Seam | Dev | Test | Production |
 |---|---|---|---|---|
 | Map tiles (OpenFreeMap) | None on the server. The LiveViews read `config :aware_rental, :map_style_url` and put it on the map element (`data-style-url`); the browser's MapLibre GL fetches the style and tiles. The root layout adds a `preconnect` to that origin on pages with a map | Real tiles | Nothing is fetched; tests assert the attribute | The same default URL unless changed |
-| Email | `AwareRental.Mailer` (Swoosh). Emails are built in `Accounts.UserNotifier`, `Accounts.TeamNotifier`, `Inquiries.Notifier` and `SpaceRequests.Notifier`; the sender is `:mail_from`, team emails go to `:team_email` | `Swoosh.Adapters.Local`, read at `/dev/mailbox` | `Swoosh.Adapters.Test` | No adapter is configured: `config/config.exs` leaves `Swoosh.Adapters.Local` in place and `config/prod.exs` turns Swoosh's local storage off. A real adapter has to be configured in `config/runtime.exs` before any email can be sent |
-| File storage | `AwareRental.Storage` (`store/2`, `delete/1`, `url/1`): local disk under `:uploads_dir`, keys like `properties/<property id>/<random>.jpg`. `Plugs.Uploads` serves them at `/uploads/` with `nosniff` and a one-year immutable cache | `priv/static/uploads` (git-ignored) | A temporary directory unique per run, removed after the suite | `UPLOADS_DIR`, or `priv/static/uploads` inside the release |
+| Email | `AwareRental.Mailer` (Swoosh). Emails are built in `Accounts.UserNotifier`, `Accounts.TeamNotifier`, `Inquiries.Notifier` and `SpaceRequests.Notifier`; the sender is `:mail_from`, team emails go to `:team_email` | `Swoosh.Adapters.Local`, read at `/dev/mailbox` | `Swoosh.Adapters.Test` | Brevo (`Swoosh.Adapters.Brevo`, `BREVO_API_KEY`) through Swoosh's `Req` API client; `MAIL_FROM` and `TEAM_EMAIL` from the environment (`config/runtime.exs`) |
+| File storage | `AwareRental.Storage` (`store/2`, `delete/1`, `url/1`): local disk under `:uploads_dir`, keys like `properties/<property id>/<random>.jpg`. `Plugs.Uploads` serves them at `/uploads/` with `nosniff` and a one-year immutable cache | `priv/static/uploads` (git-ignored) | A temporary directory unique per run, removed after the suite | `UPLOADS_DIR`: `/app/uploads` in the Docker image, a volume that must be persistent storage |
 
 Emails sent: a set-password link to an Owner User; a new registration and a Call Request to the team; for an Inquiry, a confirmation to the Tenant (copy to the Tenant Advisor), a notification to each approved Owner User of the Property's Owner, and each Owner reply to the Tenant (copy to the Tenant Advisor, reply-to the writing user); a copy of a Space Request to the Tenant.
 
-Req is a dependency and is set as Swoosh's API client in production, but no application code makes an HTTP request.
+Req is Swoosh's API client in production (the Brevo API); no application code makes an HTTP request itself.
 
 ## Frontend
 
@@ -236,6 +253,10 @@ Req is a dependency and is set as Swoosh's API client in production, but no appl
 - **Design tokens.** `assets/css/tokens.css` defines every colour and the font family as Tailwind theme variables (`bg-ink`, `text-brand-strong`, `var(--color-ink)`). The map hooks repeat a few of these colours as literals, because MapLibre paint properties need literal values; change them together.
 - **Components.** Hand-written Tailwind on the tokens; daisyUI is not used. `Layouts.app/1` wraps public pages and `Layouts.panel/1` wraps panel pages; shared pieces live in `FormComponents`, `PropertyComponents`, `DemandComponents`, `AccountComponents` and `CoreComponents` (flash, `<.icon>` for heroicons).
 - **Font.** Plus Jakarta Sans, self-hosted from `priv/static/fonts/`.
+
+## Deployment
+
+A Docker release image (`Dockerfile`, after the owner's other app dirmoon) runs on Coolify: the builder stage compiles, runs `mix assets.deploy` (Tailwind, esbuild with code splitting, `phx.digest`; the MapLibre chunk and the shared chunk keep esbuild's content-hashed names and are imported by those names) and `mix release`; the runner stage is Debian slim with the release under `/app`, user `nobody`. The container runs `bin/migrate` then `bin/server`, serving plain HTTP on 4000. The proxy terminates HTTPS; `force_ssl` (`config/prod.exs`) redirects by `X-Forwarded-Proto` and sends HSTS, except for `/up` and localhost. The proxy also redirects `www.awarerental.com` to `awarerental.com`; LiveView's `check_origin` accepts both. Uploaded photos live on the `/app/uploads` volume (`UPLOADS_DIR`). Oban runs inside the app (no separate worker); its Lifeline rescues jobs cut off by a restart. Production refuses to start without `DATABASE_URL`, `SECRET_KEY_BASE`, `BREVO_API_KEY` and `TEAM_EMAIL`. Dev routes (LiveDashboard, the mailbox) and the example seeds exist only in dev and test. Step by step: README, Deploy.
 
 ## Decisions
 

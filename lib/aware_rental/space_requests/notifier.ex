@@ -7,7 +7,6 @@ defmodule AwareRental.SpaceRequests.Notifier do
   alias AwareRental.Mailer
   alias AwareRental.Measures
   alias AwareRental.MoveIn
-  alias AwareRental.Properties.Property
   alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRental.Voivodeships
 
@@ -70,20 +69,10 @@ defmodule AwareRental.SpaceRequests.Notifier do
       %{label: "Powierzchnia magazynu", value: area_range(space_request)},
       space_request.office_area_m2 &&
         %{label: "Biuro", value: Measures.square_metres(space_request.office_area_m2)},
-      %{label: "Termin wprowadzenia", value: MoveIn.label(space_request.move_in)},
-      %{
-        label: "Długość najmu",
-        value: SpaceRequest.lease_length_label(space_request.lease_length)
-      },
-      space_request.property_type &&
-        %{label: "Typ obiektu", value: Property.property_type_label(space_request.property_type)},
-      space_request.min_clear_height_m &&
-        %{
-          label: "Wysokość składowania",
-          value: "od #{Measures.metres(space_request.min_clear_height_m)}"
-        },
-      ticked_requirements(space_request)
+      %{label: "Termin wprowadzenia", value: MoveIn.label(space_request.move_in)}
     ]
+    |> Enum.concat(SpaceRequest.parameter_facts(space_request))
+    |> Enum.concat([ticked_requirements(space_request)])
     |> Enum.reject(&is_nil/1)
   end
 

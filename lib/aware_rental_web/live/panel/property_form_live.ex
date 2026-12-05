@@ -7,6 +7,8 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
 
   alias AwareRental.Measures
   alias AwareRental.Properties
+  alias AwareRental.Properties.Building
+  alias AwareRental.Properties.Distance
   alias AwareRental.Properties.Property
   alias AwareRental.Properties.Unit
   alias AwareRental.Storage
@@ -27,13 +29,21 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
         :summary,
         :latitude,
         :longitude,
+        :distances,
         :published_at
       ]
     },
     %{
       number: 2,
       title: "Powierzchnia",
-      fields: [:total_area_m2, :office_area_m2, :available_area_m2, :smallest_unit_m2, :units]
+      fields: [
+        :total_area_m2,
+        :office_area_m2,
+        :available_area_m2,
+        :smallest_unit_m2,
+        :units,
+        :buildings
+      ]
     },
     %{
       number: 3,
@@ -54,9 +64,15 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
     %{
       number: 4,
       title: "Warunki najmu",
-      fields: [:base_rent_eur_m2, :service_charge_pln_m2, :min_lease]
+      fields: [
+        :base_rent_eur_m2,
+        :service_charge_pln_m2,
+        :min_lease,
+        :office_fit_out,
+        :intended_use
+      ]
     },
-    %{number: 5, title: "Zdjęcia i opis", fields: [:description]}
+    %{number: 5, title: "Zdjęcia i opis", fields: [:headline, :description]}
   ]
   @step_numbers Enum.map(@steps, & &1.number)
   @first_step 1
@@ -314,6 +330,44 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                   value={@form[:longitude].value}
                 />
               </div>
+
+              <div id="distances" class="sm:col-span-2">
+                <h3 class="text-base font-bold">Odległości</h3>
+                <p id="distances-note" class="mt-1 text-sm text-muted">
+                  Do {Property.max_distances()} miejsc w pobliżu, np. węzeł autostrady, centrum miasta, lotnisko. Pierwsze pokażemy wśród najważniejszych danych.
+                </p>
+                <div id="distance-rows" class="mt-3 flex flex-col gap-3">
+                  <.inputs_for
+                    :let={distance}
+                    field={@form[:distances]}
+                    append={@blank_distances}
+                  >
+                    <div
+                      id={"distance-row-#{distance.index}"}
+                      class="grid grid-cols-1 gap-3 rounded-xl bg-ground p-4 ring-1 ring-line sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+                    >
+                      <.text_field
+                        field={distance[:place]}
+                        label="Miejsce"
+                        maxlength={Distance.max_length(:place)}
+                      />
+                      <.text_field
+                        field={distance[:distance]}
+                        label="Odległość"
+                        maxlength={Distance.max_length(:distance)}
+                      />
+                    </div>
+                  </.inputs_for>
+                </div>
+                <p
+                  :for={message <- Enum.map(@form[:distances].errors, &translate_error/1)}
+                  data-role="distances-error"
+                  class="mt-1.5 flex items-start gap-1.5 text-[13px] font-medium text-danger"
+                >
+                  <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />
+                  <span>{message}</span>
+                </p>
+              </div>
             </fieldset>
 
             <fieldset id="step-2" class={[step_classes(), @step != 2 && "hidden"]}>
@@ -423,6 +477,46 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                 min="1"
                 inputmode="numeric"
               />
+
+              <div id="buildings" class="sm:col-span-2">
+                <h3 class="text-base font-bold">Budynki</h3>
+                <p id="buildings-note" class="mt-1 text-sm text-muted">
+                  Do {Property.max_buildings()} budynków, każdy z nazwą i powierzchnią. Puste wiersze pomijamy.
+                </p>
+                <div id="building-rows" class="mt-3 flex flex-col gap-2">
+                  <.inputs_for
+                    :let={building}
+                    field={@form[:buildings]}
+                    append={@blank_buildings}
+                  >
+                    <div
+                      id={"building-row-#{building.index}"}
+                      class="grid grid-cols-[minmax(0,1fr)_8rem] gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
+                    >
+                      <.text_field
+                        field={building[:name]}
+                        label="Nazwa budynku"
+                        maxlength={Building.max_name_length()}
+                      />
+                      <.text_field
+                        field={building[:area_m2]}
+                        type="number"
+                        label="Powierzchnia (m²)"
+                        min="1"
+                        inputmode="numeric"
+                      />
+                    </div>
+                  </.inputs_for>
+                </div>
+                <p
+                  :for={message <- Enum.map(@form[:buildings].errors, &translate_error/1)}
+                  data-role="buildings-error"
+                  class="mt-1.5 flex items-start gap-1.5 text-[13px] font-medium text-danger"
+                >
+                  <.icon name="hero-exclamation-circle" class="mt-px size-4 shrink-0" />
+                  <span>{message}</span>
+                </p>
+              </div>
             </fieldset>
 
             <fieldset id="step-3" class={[step_classes(), @step != 3 && "hidden"]}>
@@ -500,6 +594,17 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                 field={@form[:min_lease]}
                 label="Najkrótsza umowa"
                 options={min_lease_options()}
+              />
+              <.text_field
+                field={@form[:office_fit_out]}
+                label="Biura (aranżacja)"
+                maxlength={Property.max_length(:office_fit_out)}
+              />
+              <.text_field
+                field={@form[:intended_use]}
+                label="Przeznaczenie"
+                maxlength={Property.max_length(:intended_use)}
+                class="sm:col-span-2"
               />
             </fieldset>
 
@@ -656,6 +761,12 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                 </ol>
               </div>
 
+              <.text_field
+                field={@form[:headline]}
+                label="Nagłówek opisu"
+                maxlength={Property.max_length(:headline)}
+                class="sm:col-span-2"
+              />
               <.textarea_field
                 field={@form[:description]}
                 label="Opis"
@@ -755,8 +866,20 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
   defp load_property(socket, %Property{} = property) do
     socket
     |> assign(:property, property)
+    |> assign(
+      :blank_distances,
+      blank_rows(property.distances, Property.max_distances(), %Distance{})
+    )
+    |> assign(
+      :blank_buildings,
+      blank_rows(property.buildings, Property.max_buildings(), %Building{})
+    )
     |> assign(:params, %{})
     |> assign_form(Properties.change_property(property, %{}))
+  end
+
+  defp blank_rows(stored, max_rows, blank) do
+    List.duplicate(blank, max(max_rows - length(stored), 0))
   end
 
   defp validate(socket, attrs) do

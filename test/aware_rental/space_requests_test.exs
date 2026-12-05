@@ -1,5 +1,6 @@
 defmodule AwareRental.SpaceRequestsTest do
   use AwareRental.DataCase, async: true
+  use Oban.Testing, repo: AwareRental.Repo
 
   import Swoosh.TestAssertions
 
@@ -12,6 +13,8 @@ defmodule AwareRental.SpaceRequestsTest do
   alias AwareRental.SpaceRequests
   alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRental.SpaceRequestsFixtures
+  alias AwareRental.Workers.DeliverSpaceRequestCopy
+  alias AwareRental.Workers.MatchSpaceRequest
 
   @nbsp " "
   @sender {"AwareRental", "kontakt@awarerental.example"}
@@ -151,6 +154,59 @@ defmodule AwareRental.SpaceRequestsTest do
            } = Repo.get!(SpaceRequest, space_request_id)
   end
 
+  test "a stored Space Request enqueues the Tenant's copy and its matching, holding only its id, and matches and sends nothing at once" do
+    owner = PropertiesFixtures.owner_fixture()
+    AccountsFixtures.user_fixture(%{owner: owner})
+
+    PropertiesFixtures.property_fixture(%{
+      owner: owner,
+      available_area_m2: 20_000,
+      total_area_m2: 20_000
+    })
+
+    attrs =
+      SpaceRequestsFixtures.valid_space_request_attrs(%{
+        "email" => "anna@firma.pl",
+        "advisor_email" => "doradca@cbre.pl"
+      })
+
+    assert {:ok, %SpaceRequest{id: space_request_id}} =
+             SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    assert [%Oban.Job{args: copy_args, queue: "mailers", max_attempts: 5}] =
+             all_enqueued(worker: DeliverSpaceRequestCopy)
+
+    assert [%Oban.Job{args: match_args, queue: "matching", max_attempts: 5}] =
+             all_enqueued(worker: MatchSpaceRequest)
+
+    assert copy_args == %{"space_request_id" => space_request_id}
+
+    assert match_args == %{
+             "space_request_id" => space_request_id,
+             "panel_url" => InquiriesFixtures.panel_options().panel_url
+           }
+
+    refute inspect([copy_args, match_args]) =~ "@"
+    assert Repo.aggregate(Inquiry, :count) == 0
+    assert_no_email_sent()
+  end
+
+  test "a Space Request rolled back with its transaction leaves no jobs behind" do
+    assert {:error, :rolled_back} =
+             Repo.transaction(fn ->
+               {:ok, _space_request} =
+                 SpaceRequests.create_space_request(
+                   SpaceRequestsFixtures.valid_space_request_attrs(),
+                   InquiriesFixtures.panel_options()
+                 )
+
+               Repo.rollback(:rolled_back)
+             end)
+
+    assert Repo.aggregate(SpaceRequest, :count) == 0
+    assert all_enqueued() == []
+  end
+
   test "the Tenant gets a copy of the Space Request by email" do
     attrs =
       SpaceRequestsFixtures.valid_space_request_attrs(%{
@@ -173,6 +229,8 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(
       from: @sender,
@@ -217,6 +275,8 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       text_body: """
       Dzień dobry Jan Kowalski,
@@ -256,6 +316,8 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(fn email ->
       refute email.html_body =~ "<a href="
@@ -298,6 +360,8 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(fn email ->
       refute email.html_body =~ ">Biuro</td>"
       refute email.html_body =~ ">Typ obiektu</td>"
@@ -326,6 +390,8 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(fn email ->
       refute email.html_body =~ "<script"
       refute email.html_body =~ "<img"
@@ -344,6 +410,8 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(to: [{"", "anna@firma.pl"}], cc: [{"", "doradca@cbre.pl"}], bcc: [])
   end
@@ -672,6 +740,9 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, %SpaceRequest{id: space_request_id}} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :matching)
+    Oban.drain_queue(queue: :mailers)
+
     assert [inquiry] = Repo.all(Inquiry) |> Repo.preload(:messages)
 
     assert %Inquiry{
@@ -706,6 +777,8 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :matching)
+
     assert inquiry_property_ids() == Enum.sort([lodz.id, katowice.id])
   end
 
@@ -721,6 +794,8 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :matching)
 
     assert inquiry_property_ids() == [total_only.id]
   end
@@ -744,6 +819,8 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :matching)
+
     assert inquiry_property_ids() == [best.id]
   end
 
@@ -756,6 +833,8 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :matching)
 
     assert inquiry_property_ids() == Enum.sort([first.id, second.id])
   end
@@ -812,6 +891,9 @@ defmodule AwareRental.SpaceRequestsTest do
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :matching)
+    Oban.drain_queue(queue: :mailers)
+
     assert [%Inquiry{show_company: false}] = Repo.all(Inquiry)
 
     assert [owner_email] =
@@ -829,6 +911,7 @@ defmodule AwareRental.SpaceRequestsTest do
            Źródło: Zapotrzebowanie
            Potrzebna powierzchnia: 5#{@nbsp}000#{@nbsp}m²
            Termin wprowadzenia: Od zaraz
+           Długość najmu: Do ustalenia
            Firma: Firma ukryta
 
            Odpowiedz w panelu: http://localhost:4002/panel/zapytania
@@ -856,6 +939,9 @@ defmodule AwareRental.SpaceRequestsTest do
 
     assert {:ok, _space_request} =
              SpaceRequests.create_space_request(attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :matching)
+    Oban.drain_queue(queue: :mailers)
 
     assert Enum.map(sent_emails(), & &1.to) == [
              [{"", "anna@firma.pl"}],

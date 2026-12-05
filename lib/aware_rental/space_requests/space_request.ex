@@ -4,6 +4,7 @@ defmodule AwareRental.SpaceRequests.SpaceRequest do
 
   import Ecto.Changeset
 
+  alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.Properties.Property
   alias AwareRental.Validations
@@ -121,6 +122,45 @@ defmodule AwareRental.SpaceRequests.SpaceRequest do
 
   def requirement_keys(%__MODULE__{} = space_request) do
     Enum.filter(@demand_requirements, &requirement?(space_request, &1))
+  end
+
+  def requirement_label(@demand_property_type),
+    do: Property.property_type_label(@demand_property_type)
+
+  def requirement_label(requirement),
+    do: Enum.find_value(@requirements, &(&1.field == requirement && &1.label))
+
+  def place_label(nil), do: "Cała Polska"
+  def place_label(voivodeship), do: Voivodeships.name(voivodeship)
+
+  def field_label(:lease_length), do: "Długość najmu"
+  def field_label(:property_type), do: "Typ obiektu"
+  def field_label(:min_clear_height_m), do: "Wysokość składowania"
+
+  def clear_height_label(clear_height_m), do: "od #{Measures.metres(clear_height_m)}"
+
+  def area_label(%__MODULE__{area_min_m2: area_min_m2, area_max_m2: area_max_m2})
+      when is_integer(area_max_m2) and area_max_m2 > area_min_m2,
+      do: "#{Measures.whole_number(area_min_m2)}–#{Measures.square_metres(area_max_m2)}"
+
+  def area_label(%__MODULE__{area_min_m2: area_min_m2}), do: Measures.square_metres(area_min_m2)
+
+  def parameter_facts(%__MODULE__{} = space_request) do
+    [
+      %{field: :lease_length, value: lease_length_label(space_request.lease_length)},
+      space_request.property_type &&
+        %{
+          field: :property_type,
+          value: Property.property_type_label(space_request.property_type)
+        },
+      space_request.min_clear_height_m &&
+        %{
+          field: :min_clear_height_m,
+          value: clear_height_label(space_request.min_clear_height_m)
+        }
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&%{label: field_label(&1.field), value: &1.value})
   end
 
   def lease_length_label(:undecided), do: "Do ustalenia"

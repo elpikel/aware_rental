@@ -1,5 +1,6 @@
 defmodule AwareRental.InquiriesTest do
   use AwareRental.DataCase, async: true
+  use Oban.Testing, repo: AwareRental.Repo
 
   import Swoosh.TestAssertions
 
@@ -11,6 +12,8 @@ defmodule AwareRental.InquiriesTest do
   alias AwareRental.InquiriesFixtures
   alias AwareRental.Properties.Filter
   alias AwareRental.PropertiesFixtures
+  alias AwareRental.SpaceRequests.SpaceRequest
+  alias AwareRental.Workers.DeliverInquiryEmail
 
   @nbsp " "
   @sender {"AwareRental", "kontakt@awarerental.example"}
@@ -306,6 +309,8 @@ defmodule AwareRental.InquiriesTest do
                InquiriesFixtures.panel_options()
              )
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(subject: "Twoje zapytanie o Alfa ParkBcc: x@y.z")
   end
 
@@ -348,6 +353,79 @@ defmodule AwareRental.InquiriesTest do
     assert property_id == property.id
   end
 
+  test "sending an Inquiry enqueues the Tenant's confirmation and one notification per approved Owner user, holding only ids, and sends nothing at once" do
+    owner = PropertiesFixtures.owner_fixture()
+    first = AccountsFixtures.user_fixture(%{owner: owner})
+    second = AccountsFixtures.user_fixture(%{owner: owner})
+    AccountsFixtures.unapproved_user_fixture(%{owner: owner})
+    AccountsFixtures.user_fixture()
+    property = PropertiesFixtures.property_fixture(%{owner: owner})
+
+    attrs =
+      InquiriesFixtures.valid_inquiry_attrs(%{
+        "email" => "anna@firma.pl",
+        "advisor_email" => "doradca@cbre.pl",
+        "message" => "Czy jest rampa?"
+      })
+
+    assert {:ok, %Inquiry{id: inquiry_id}} =
+             Inquiries.create_inquiry(property, attrs, %{panel_url: @panel_url})
+
+    jobs = all_enqueued(worker: DeliverInquiryEmail)
+
+    assert Enum.sort(Enum.map(jobs, & &1.args)) ==
+             Enum.sort([
+               %{"inquiry_id" => inquiry_id, "email" => "tenant_confirmation"},
+               %{
+                 "inquiry_id" => inquiry_id,
+                 "email" => "owner_notification",
+                 "user_id" => first.id,
+                 "panel_url" => @panel_url
+               },
+               %{
+                 "inquiry_id" => inquiry_id,
+                 "email" => "owner_notification",
+                 "user_id" => second.id,
+                 "panel_url" => @panel_url
+               }
+             ])
+
+    assert Enum.all?(jobs, &(&1.queue == "mailers" and &1.max_attempts == 5))
+    refute Enum.any?(jobs, &(inspect(&1.args) =~ "@"))
+    assert_no_email_sent()
+  end
+
+  test "an Inquiry rolled back with its transaction leaves no email jobs behind" do
+    owner = PropertiesFixtures.owner_fixture()
+    AccountsFixtures.user_fixture(%{owner: owner})
+    property = PropertiesFixtures.property_fixture(%{owner: owner})
+
+    assert {:error, :rolled_back} =
+             Repo.transaction(fn ->
+               {:ok, _inquiry} =
+                 Inquiries.create_inquiry(
+                   property,
+                   InquiriesFixtures.valid_inquiry_attrs(),
+                   InquiriesFixtures.panel_options()
+                 )
+
+               Repo.rollback(:rolled_back)
+             end)
+
+    assert Repo.aggregate(Inquiry, :count) == 0
+    assert all_enqueued() == []
+  end
+
+  test "an invalid Inquiry enqueues no email job" do
+    property = PropertiesFixtures.property_fixture()
+    attrs = InquiriesFixtures.valid_inquiry_attrs(%{"email" => "anna@firma"})
+
+    assert {:error, _changeset} =
+             Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
+
+    assert all_enqueued() == []
+  end
+
   test "the Tenant gets a confirmation email naming the Property and what they asked for" do
     owner = PropertiesFixtures.owner_fixture(%{name: "Panattoni"})
 
@@ -368,6 +446,8 @@ defmodule AwareRental.InquiriesTest do
 
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(
       from: @sender,
@@ -405,6 +485,8 @@ defmodule AwareRental.InquiriesTest do
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       to: [{"", "jan@firma.pl"}],
       subject: "Twoja prośba o wizytę: Prologis Park Błonie",
@@ -426,6 +508,8 @@ defmodule AwareRental.InquiriesTest do
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       to: [{"", "anna@firma.pl"}],
       cc: [{"", "doradca@cbre.pl"}]
@@ -444,6 +528,8 @@ defmodule AwareRental.InquiriesTest do
 
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(to: [{"", "anna@firma.pl"}], cc: [], bcc: [])
   end
@@ -543,6 +629,8 @@ defmodule AwareRental.InquiriesTest do
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(
       to: [{"", "anna@firma.pl"}],
       text_body: """
@@ -582,6 +670,8 @@ defmodule AwareRental.InquiriesTest do
       })
 
     assert {:ok, _inquiry} = Inquiries.create_inquiry(property, attrs, %{panel_url: @panel_url})
+
+    Oban.drain_queue(queue: :mailers)
 
     owner_emails = Enum.filter(sent_emails(), &(&1.subject == "Nowe zapytanie: Park Pruszków"))
 
@@ -623,6 +713,8 @@ defmodule AwareRental.InquiriesTest do
     assert {:ok, %Inquiry{id: inquiry_id}} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert Enum.map(sent_emails(), & &1.to) == [[{"", "anna@firma.pl"}]]
     assert Repo.get!(Inquiry, inquiry_id)
   end
@@ -643,6 +735,8 @@ defmodule AwareRental.InquiriesTest do
                InquiriesFixtures.valid_inquiry_attrs(),
                InquiriesFixtures.panel_options()
              )
+
+    Oban.drain_queue(queue: :mailers)
 
     assert "Nowe zapytanie: Alfa ParkBcc: x@y.z" in Enum.map(sent_emails(), & &1.subject)
   end
@@ -668,6 +762,8 @@ defmodule AwareRental.InquiriesTest do
 
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(fn email ->
       refute email.html_body =~ "<a href="
@@ -700,6 +796,8 @@ defmodule AwareRental.InquiriesTest do
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
 
+    Oban.drain_queue(queue: :mailers)
+
     assert_email_sent(fn email ->
       refute email.html_body =~ "Treść wiadomości"
       assert email.subject == "Twoja prośba o wizytę: Prologis Park Błonie"
@@ -722,6 +820,8 @@ defmodule AwareRental.InquiriesTest do
 
     assert {:ok, _inquiry} =
              Inquiries.create_inquiry(property, attrs, InquiriesFixtures.panel_options())
+
+    Oban.drain_queue(queue: :mailers)
 
     assert_email_sent(fn email ->
       refute email.html_body =~ "<script"
@@ -747,6 +847,8 @@ defmodule AwareRental.InquiriesTest do
       })
 
     assert {:ok, _inquiry} = Inquiries.create_inquiry(property, attrs, %{panel_url: @panel_url})
+
+    Oban.drain_queue(queue: :mailers)
 
     assert [email] = Enum.filter(sent_emails(), &(&1.to == [{"", owner_user.email}]))
     assert email.subject == "Nowe zapytanie: Park Pruszków"
@@ -782,6 +884,8 @@ defmodule AwareRental.InquiriesTest do
 
     assert {:ok, _inquiry} = Inquiries.create_inquiry(property, attrs, %{panel_url: @panel_url})
 
+    Oban.drain_queue(queue: :mailers)
+
     assert [email] = Enum.filter(sent_emails(), &(&1.to == [{"", owner_user.email}]))
     assert email.html_body =~ fact_row("Firma", @escaped_hostile)
     assert email.html_body =~ ~r{<td[^>]*>\s*#{Regex.escape(@escaped_hostile)}\s*</td>}
@@ -797,10 +901,49 @@ defmodule AwareRental.InquiriesTest do
     newer = inquiry_at(property, ~U[2026-12-03 10:00:00Z])
     inquiry_at(PropertiesFixtures.property_fixture(), ~U[2026-12-04 10:00:00Z])
 
-    inquiries = Inquiries.list_owner_inquiries(scope, no_filters())
+    inquiries = Inquiries.list_owner_inquiries(scope, no_filters(), first_page())
 
     assert Enum.map(inquiries, & &1.id) == [newer.id, older.id]
     assert Enum.map(inquiries, & &1.property.id) == [property.id, property.id]
+  end
+
+  test "the Owner's Inquiries come a page at a time in a stable order, and the count covers every match but no other Owner's" do
+    %{scope: scope, owner: owner} = owner_with_scope()
+    property = PropertiesFixtures.property_fixture(%{owner: owner})
+    same_time = ~U[2026-12-02 10:00:00Z]
+
+    created =
+      for _index <- 1..5 do
+        inquiry_at(property, same_time)
+      end
+
+    newest = inquiry_at(property, ~U[2026-12-03 10:00:00Z])
+    inquiry_at(PropertiesFixtures.property_fixture(), ~U[2026-12-04 10:00:00Z])
+
+    expected_order = [newest.id | created |> Enum.map(& &1.id) |> Enum.sort(:desc)]
+
+    first = Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, offset: 0})
+    rest = Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, offset: 4})
+
+    assert Enum.map(first ++ rest, & &1.id) == expected_order
+    assert length(rest) == 2
+    assert Inquiries.count_owner_inquiries(scope, no_filters()) == 6
+    assert Inquiries.count_owner_inquiries(scope, %{no_filters() | status: :closed}) == 0
+  end
+
+  test "the Owner's Inquiries come in batches with their Property, all matches and no other Owner's" do
+    %{scope: scope, owner: owner} = owner_with_scope()
+    property = PropertiesFixtures.property_fixture(%{owner: owner, name: "Park Łódź"})
+    older = inquiry_at(property, ~U[2026-12-01 10:00:00Z])
+    newer = inquiry_at(property, ~U[2026-12-03 10:00:00Z])
+    inquiry_at(PropertiesFixtures.property_fixture(), ~U[2026-12-04 10:00:00Z])
+
+    assert {:ok, batches} =
+             Inquiries.reduce_owner_inquiry_batches(scope, no_filters(), [], fn batch, seen ->
+               {:cont, seen ++ Enum.map(batch, &{&1.id, &1.property.name})}
+             end)
+
+    assert batches == [{newer.id, "Park Łódź"}, {older.id, "Park Łódź"}]
   end
 
   test "the Owner's Inquiries are filtered by status, Property and source, alone and combined" do
@@ -821,7 +964,10 @@ defmodule AwareRental.InquiriesTest do
     InquiriesFixtures.inquiry_fixture(foreign, :new)
 
     ids = fn filters ->
-      scope |> Inquiries.list_owner_inquiries(filters) |> Enum.map(& &1.id) |> Enum.sort()
+      scope
+      |> Inquiries.list_owner_inquiries(filters, first_page())
+      |> Enum.map(& &1.id)
+      |> Enum.sort()
     end
 
     assert ids.(%{no_filters() | status: :new}) == Enum.sort([new_message.id, visit_request.id])
@@ -916,10 +1062,13 @@ defmodule AwareRental.InquiriesTest do
         InquiriesFixtures.panel_options()
       )
 
+    Oban.drain_queue(queue: :mailers)
     sent_emails()
 
     assert {:ok, %Inquiry{status: :taken_up, messages: [reply]}} =
              Inquiries.reply(scope, inquiry.id, %{"body" => "  Dzień dobry,\nzapraszamy.  "})
+
+    Oban.drain_queue(queue: :mailers)
 
     assert %Message{author: :owner, body: "Dzień dobry,\nzapraszamy."} = reply
     assert reply.user_id == user.id
@@ -942,6 +1091,23 @@ defmodule AwareRental.InquiriesTest do
            """
   end
 
+  test "a reply enqueues one reply email job holding only ids and sends nothing at once" do
+    owner = PropertiesFixtures.owner_fixture()
+    user = AccountsFixtures.user_fixture(%{owner: owner})
+    property = PropertiesFixtures.property_fixture(%{owner: owner})
+    inquiry = InquiriesFixtures.inquiry_fixture(property)
+
+    assert {:ok, %Inquiry{messages: [reply]}} =
+             Inquiries.reply(Scope.for_user(user), inquiry.id, %{"body" => "Zapraszamy."})
+
+    assert [%Oban.Job{args: args, queue: "mailers", max_attempts: 5}] =
+             all_enqueued(worker: DeliverInquiryEmail, args: %{email: "reply"})
+
+    assert args == %{"inquiry_id" => inquiry.id, "email" => "reply", "message_id" => reply.id}
+    refute inspect(args) =~ "@"
+    assert_no_email_sent()
+  end
+
   test "the Owner's reply has an HTML version with the reply escaped and the signature underneath" do
     owner = PropertiesFixtures.owner_fixture(%{name: "Panattoni"})
     user = AccountsFixtures.user_fixture(%{owner: owner, name: "Jan Kowalski"})
@@ -950,12 +1116,15 @@ defmodule AwareRental.InquiriesTest do
     inquiry =
       InquiriesFixtures.inquiry_fixture(property)
 
+    Oban.drain_queue(queue: :mailers)
     sent_emails()
 
     assert {:ok, _inquiry} =
              Inquiries.reply(Scope.for_user(user), inquiry.id, %{
                "body" => "Dzień dobry,\n#{@hostile}"
              })
+
+    Oban.drain_queue(queue: :mailers)
 
     assert [email] = sent_emails()
     assert email.subject == "Odpowiedź w sprawie: Park Pruszków"
@@ -991,6 +1160,7 @@ defmodule AwareRental.InquiriesTest do
       |> PropertiesFixtures.property_fixture()
       |> InquiriesFixtures.inquiry_fixture()
 
+    Oban.drain_queue(queue: :mailers)
     sent_emails()
 
     for body <- ["", "   \n ", nil] do
@@ -1000,6 +1170,7 @@ defmodule AwareRental.InquiriesTest do
 
     assert messages_of(inquiry.id) == []
     assert Repo.get!(Inquiry, inquiry.id).status == :new
+    Oban.drain_queue(queue: :mailers)
     assert sent_emails() == []
   end
 
@@ -1020,6 +1191,7 @@ defmodule AwareRental.InquiriesTest do
   test "replying to, proposing a visit for or changing the status of another Owner's Inquiry is not found and changes nothing" do
     %{scope: scope} = owner_with_scope()
     foreign = PropertiesFixtures.property_fixture() |> InquiriesFixtures.inquiry_fixture()
+    Oban.drain_queue(queue: :mailers)
     sent_emails()
 
     assert_raise Ecto.NoResultsError, fn ->
@@ -1031,6 +1203,7 @@ defmodule AwareRental.InquiriesTest do
 
     assert messages_of(foreign.id) == []
     assert Repo.get!(Inquiry, foreign.id).status == :new
+    Oban.drain_queue(queue: :mailers)
     assert sent_emails() == []
   end
 
@@ -1042,10 +1215,13 @@ defmodule AwareRental.InquiriesTest do
     inquiry =
       InquiriesFixtures.inquiry_fixture(property, :qualified)
 
+    Oban.drain_queue(queue: :mailers)
     sent_emails()
 
     assert {:ok, %Inquiry{status: :visit, messages: [proposal]}} =
              Inquiries.propose_visit(Scope.for_user(user), inquiry.id)
+
+    Oban.drain_queue(queue: :mailers)
 
     assert proposal.body == "Proponujemy wizytę na miejscu. Prosimy o dogodny termin."
     assert proposal.author == :owner
@@ -1116,11 +1292,17 @@ defmodule AwareRental.InquiriesTest do
     assert Inquiry.tenant_contact(shown) == %{
              name: "Anna",
              email: "anna@firma.pl",
-             advisor_email: "doradca@cbre.pl"
+             advisor_email: "doradca@cbre.pl",
+             phone: nil
            }
+
+    matched = %{shown | space_request: %SpaceRequest{phone: "+48 600 100 200"}}
+
+    assert Inquiry.tenant_contact(matched).phone == "+48 600 100 200"
 
     assert Inquiry.tenant_label(hidden) == "Firma ukryta"
     assert Inquiry.tenant_contact(hidden) == nil
+    assert Inquiry.tenant_contact(%{matched | show_company: false}) == nil
   end
 
   test "an adviser is in the conversation when the Inquiry has the adviser's email, whether the company is shown or hidden" do
@@ -1209,6 +1391,89 @@ defmodule AwareRental.InquiriesTest do
     assert newest_id == newer.id
   end
 
+  test "an Owner's matched requests for a Voivodeship are those for that Voivodeship and for all of Poland" do
+    %{scope: scope, owner: owner} = owner_with_scope()
+
+    masovian =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        voivodeship: :mazowieckie,
+        available_area_m2: 10_000
+      })
+
+    silesian =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        voivodeship: :slaskie,
+        available_area_m2: 10_000
+      })
+
+    for_masovia =
+      matched_inquiry_at(masovian, %{"voivodeship" => "mazowieckie"}, ~U[2026-12-03 10:00:00Z])
+
+    nationwide = nationwide_inquiry_at(owner, ~U[2026-12-02 10:00:00Z])
+
+    for_silesia =
+      matched_inquiry_at(silesian, %{"voivodeship" => "slaskie"}, ~U[2026-12-01 10:00:00Z])
+
+    assert scope
+           |> Inquiries.list_owner_matched_requests(%{voivodeship: :mazowieckie})
+           |> Enum.map(& &1.inquiry_id) == [for_masovia.id, nationwide.id]
+
+    assert scope
+           |> Inquiries.list_owner_matched_requests(%{})
+           |> Enum.map(& &1.inquiry_id) == [for_masovia.id, nationwide.id, for_silesia.id]
+  end
+
+  test "an Owner's matched requests come a page at a time and their count covers every match but no other Owner's" do
+    %{scope: scope, owner: owner} = owner_with_scope()
+    property = PropertiesFixtures.property_fixture(%{owner: owner, available_area_m2: 10_000})
+    PropertiesFixtures.property_fixture(%{available_area_m2: 10_000})
+    newest = matched_inquiry_at(property, %{}, ~U[2026-12-03 10:00:00Z])
+    middle = matched_inquiry_at(property, %{}, ~U[2026-12-02 10:00:00Z])
+    oldest = matched_inquiry_at(property, %{}, ~U[2026-12-01 10:00:00Z])
+
+    page = fn offset ->
+      scope
+      |> Inquiries.list_owner_matched_requests(%{limit: 2, offset: offset})
+      |> Enum.map(& &1.inquiry_id)
+    end
+
+    assert page.(0) == [newest.id, middle.id]
+    assert page.(2) == [oldest.id]
+    assert Inquiries.count_owner_matched_requests(scope, %{}) == 3
+  end
+
+  test "a listed and an opened Inquiry carry the Space Request it was matched from" do
+    %{scope: scope, owner: owner} = owner_with_scope()
+
+    property =
+      PropertiesFixtures.property_fixture(%{
+        owner: owner,
+        total_area_m2: 20_000,
+        available_area_m2: 20_000
+      })
+
+    inquiry =
+      matched_inquiry_at(
+        property,
+        %{"voivodeship" => "mazowieckie", "office_area_m2" => "173"},
+        ~U[2026-12-03 10:00:00Z]
+      )
+
+    form_inquiry = InquiriesFixtures.inquiry_fixture(property)
+
+    listed =
+      Map.new(Inquiries.list_owner_inquiries(scope, no_filters(), first_page()), &{&1.id, &1})
+
+    assert %{voivodeship: :mazowieckie, office_area_m2: 173} = listed[inquiry.id].space_request
+    assert listed[form_inquiry.id].space_request == nil
+
+    opened = Inquiries.get_owner_inquiry!(scope, inquiry.id)
+
+    assert %{voivodeship: :mazowieckie, office_area_m2: 173} = opened.space_request
+  end
+
   defp matched_inquiry_at(property, space_request_attrs, inserted_at) do
     {:ok, space_request} =
       AwareRental.SpaceRequests.create_space_request(
@@ -1216,8 +1481,29 @@ defmodule AwareRental.InquiriesTest do
         InquiriesFixtures.panel_options()
       )
 
+    Oban.drain_queue(queue: :matching)
+
     Inquiry
     |> Repo.get_by!(space_request_id: space_request.id, property_id: property.id)
+    |> Ecto.Changeset.change(inserted_at: inserted_at)
+    |> Repo.update!()
+  end
+
+  defp nationwide_inquiry_at(owner, inserted_at) do
+    {:ok, space_request} =
+      AwareRental.SpaceRequests.create_space_request(
+        AwareRental.SpaceRequestsFixtures.valid_space_request_attrs(%{"voivodeship" => ""}),
+        InquiriesFixtures.panel_options()
+      )
+
+    Oban.drain_queue(queue: :matching)
+
+    Inquiry
+    |> from(as: :inquiry)
+    |> join(:inner, [inquiry: inquiry], property in assoc(inquiry, :property), as: :property)
+    |> where([inquiry: inquiry], inquiry.space_request_id == ^space_request.id)
+    |> where([property: property], property.owner_id == ^owner.id)
+    |> Repo.one!()
     |> Ecto.Changeset.change(inserted_at: inserted_at)
     |> Repo.update!()
   end
@@ -1228,6 +1514,8 @@ defmodule AwareRental.InquiriesTest do
   end
 
   defp no_filters, do: %{status: nil, property_id: nil, kind: nil}
+
+  defp first_page, do: %{limit: 50, offset: 0}
 
   defp inquiry_at(property, inserted_at) do
     property

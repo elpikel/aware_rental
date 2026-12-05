@@ -5,6 +5,8 @@ defmodule AwareRental.Properties.Property do
   import Ecto.Changeset
 
   alias AwareRental.Owners.Owner
+  alias AwareRental.Properties.Building
+  alias AwareRental.Properties.Distance
   alias AwareRental.Properties.Photo
   alias AwareRental.Properties.Rate
   alias AwareRental.Properties.Unit
@@ -34,9 +36,19 @@ defmodule AwareRental.Properties.Property do
     loading: 200,
     lighting: 200,
     certificate: 120,
+    headline: 90,
+    office_fit_out: 80,
+    intended_use: 80,
     description: 5000
   }
   @text_fields Map.keys(@max_text_lengths)
+  @max_distances 4
+  @max_buildings 8
+  @max_submitted_pairs 20
+  @pair_lists [
+    %{field: :distances, schema: Distance, max: @max_distances, too_many: "odległości"},
+    %{field: :buildings, schema: Building, max: @max_buildings, too_many: "budynków"}
+  ]
   @max_slug_length 80
   @slug_id ~r/\A([0-9]{1,19})(?:-|\z)/
   @slug_separators ~r/[^a-z0-9]+/
@@ -79,7 +91,10 @@ defmodule AwareRental.Properties.Property do
     :certificate,
     :food_grade,
     :service_charge_pln_m2,
-    :min_lease
+    :min_lease,
+    :headline,
+    :office_fit_out,
+    :intended_use
   ]
 
   schema "properties" do
@@ -116,6 +131,13 @@ defmodule AwareRental.Properties.Property do
     field :views_count, :integer, default: 0
     field :published_at, :utc_datetime
 
+    field :headline, :string
+    field :office_fit_out, :string
+    field :intended_use, :string
+
+    embeds_many :distances, Distance, on_replace: :delete
+    embeds_many :buildings, Building, on_replace: :delete
+
     has_many :units, Unit, preload_order: [asc: :position, asc: :id], on_replace: :delete
     has_many :photos, Photo, preload_order: [asc: :position, asc: :id]
 
@@ -129,6 +151,7 @@ defmodule AwareRental.Properties.Property do
     |> Validations.validate_required_fields([:name])
     |> validate_texts()
     |> validate_figures()
+    |> cast_pair_lists(attrs)
     |> cast_assoc(:units,
       with: &unit_changeset/3,
       sort_param: :units_sort,
@@ -151,6 +174,10 @@ defmodule AwareRental.Properties.Property do
   def published?(%__MODULE__{published_at: published_at}), do: not is_nil(published_at)
 
   def max_length(field), do: Map.fetch!(@max_text_lengths, field)
+
+  def max_distances, do: @max_distances
+
+  def max_buildings, do: @max_buildings
 
   def in_poland?(latitude, longitude) when is_number(latitude) and is_number(longitude) do
     latitude >= @poland.min_latitude and latitude <= @poland.max_latitude and
@@ -300,6 +327,55 @@ defmodule AwareRental.Properties.Property do
         else: []
     end)
   end
+
+  defp cast_pair_lists(changeset, attrs) do
+    Enum.reduce(@pair_lists, changeset, &cast_pair_list(&2, attrs, &1))
+  end
+
+  defp cast_pair_list(changeset, attrs, %{field: field} = pair_list) do
+    if submitted_pair_count(attrs, field) > @max_submitted_pairs do
+      add_error(changeset, field, too_many_pairs_message(pair_list))
+    else
+      changeset
+      |> cast_embed(field)
+      |> validate_pair_count(pair_list)
+      |> drop_blank_pairs_on_write(pair_list)
+    end
+  end
+
+  defp submitted_pair_count(attrs, field) do
+    case Map.get(attrs, Atom.to_string(field), Map.get(attrs, field)) do
+      pairs when is_map(pairs) or is_list(pairs) -> Enum.count(pairs)
+      _no_pairs -> 0
+    end
+  end
+
+  defp validate_pair_count(changeset, %{field: field, max: max} = pair_list) do
+    if length(given_pairs(changeset, pair_list)) > max,
+      do: add_error(changeset, field, too_many_pairs_message(pair_list)),
+      else: changeset
+  end
+
+  defp drop_blank_pairs_on_write(changeset, %{field: field} = pair_list) do
+    prepare_changes(changeset, fn changeset ->
+      if changed?(changeset, field),
+        do:
+          put_embed(
+            changeset,
+            field,
+            Enum.map(given_pairs(changeset, pair_list), &apply_changes/1)
+          ),
+        else: changeset
+    end)
+  end
+
+  defp given_pairs(changeset, %{field: field, schema: schema}) do
+    changeset
+    |> get_change(field, [])
+    |> Enum.reject(&(&1.action == :replace or schema.blank?(&1)))
+  end
+
+  defp too_many_pairs_message(%{max: max, too_many: noun}), do: "Najwyżej #{max} #{noun}"
 
   defp unit_changeset(%Unit{} = unit, attrs, position) do
     unit

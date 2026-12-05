@@ -3,23 +3,23 @@ defmodule AwareRental.Inquiries do
 
   import Ecto.Query
 
-  require Logger
-
   alias AwareRental.Accounts
   alias AwareRental.Accounts.Scope
   alias AwareRental.Accounts.User
   alias AwareRental.Inquiries.Inquiry
   alias AwareRental.Inquiries.Message
   alias AwareRental.Inquiries.Notifier
-  alias AwareRental.Mailer
+  alias AwareRental.Jobs
   alias AwareRental.Owners.Owner
   alias AwareRental.Properties
   alias AwareRental.Properties.Filter
   alias AwareRental.Properties.Property
   alias AwareRental.Repo
   alias AwareRental.SpaceRequests.SpaceRequest
+  alias AwareRental.Workers.DeliverInquiryEmail
 
   @bigint_range -9_223_372_036_854_775_808..9_223_372_036_854_775_807
+  @export_batch_size 500
   @visit_proposal "Proponujemy wizytę na miejscu. Prosimy o dogodny termin."
 
   def prefilled_inquiry(%Property{} = property, %Filter{} = search) do
@@ -40,20 +40,18 @@ defmodule AwareRental.Inquiries do
 
     Repo.transact(fn ->
       with {:ok, inquiry} <- Repo.insert(changeset),
-           {:ok, _message} <- add_tenant_message(inquiry, inquiry.message) do
-        {:ok, inquiry}
+           {:ok, _message} <- add_tenant_message(inquiry, inquiry.message),
+           {:ok, _jobs} <-
+             Jobs.insert_each([
+               DeliverInquiryEmail.job(%{email: :tenant_confirmation, inquiry_id: inquiry.id})
+               | owner_notification_jobs(inquiry, %{
+                   owner_id: property.owner_id,
+                   panel_url: panel_url
+                 })
+             ]) do
+        {:ok, %{inquiry | property: Repo.preload(property, :owner)}}
       end
     end)
-    |> case do
-      {:ok, inquiry} ->
-        inquiry = %{inquiry | property: Repo.preload(property, :owner)}
-        confirm_to_tenant(inquiry)
-        notify_owner_users(inquiry, panel_url)
-        {:ok, inquiry}
-
-      {:error, changeset} ->
-        {:error, changeset}
-    end
   end
 
   def create_for_space_request(%SpaceRequest{} = space_request, %{panel_url: panel_url}) do
@@ -63,18 +61,45 @@ defmodule AwareRental.Inquiries do
         area_min_m2: space_request.area_min_m2
       })
 
-    Repo.transact(fn -> insert_space_request_inquiries(space_request, matches) end)
-    |> case do
-      {:ok, inquiries} ->
-        Enum.each(inquiries, &notify_owner_users(&1, panel_url))
-        {:ok, inquiries}
+    Repo.transact(fn ->
+      matched_owner_ids = matched_owner_ids(space_request)
 
-      {:error, reason} ->
-        Logger.error(
-          "Space Request #{space_request.id} was not matched to Properties: #{failure_type(reason)}"
-        )
+      matches
+      |> Enum.reject(&(&1.owner_id in matched_owner_ids))
+      |> insert_space_request_inquiries(%{space_request: space_request, panel_url: panel_url})
+    end)
+  end
 
-        {:error, reason}
+  def deliver_email(%{email: :tenant_confirmation, inquiry_id: inquiry_id}) do
+    with {:ok, inquiry} <- fetch_inquiry_for_email(inquiry_id),
+         true <- inquiry.kind in Inquiry.form_kinds() do
+      Notifier.deliver_confirmation(inquiry)
+    else
+      false -> {:error, :not_found}
+      {:error, :not_found} -> {:error, :not_found}
+    end
+  end
+
+  def deliver_email(%{
+        email: :owner_notification,
+        inquiry_id: inquiry_id,
+        user_id: user_id,
+        panel_url: panel_url
+      }) do
+    with {:ok, inquiry} <- fetch_inquiry_for_email(inquiry_id),
+         {:ok, owner_user_email} <- fetch_owner_user_email(inquiry, user_id) do
+      Notifier.deliver_owner_notification(inquiry, %{to: owner_user_email, panel_url: panel_url})
+    end
+  end
+
+  def deliver_email(%{email: :reply, inquiry_id: inquiry_id, message_id: message_id}) do
+    with {:ok, inquiry} <- fetch_inquiry_for_email(inquiry_id),
+         {:ok, message} <- fetch_owner_message(inquiry, message_id) do
+      Notifier.deliver_reply(inquiry, %{
+        body: message.body,
+        user: message.user,
+        owner: inquiry.property.owner
+      })
     end
   end
 
@@ -86,25 +111,43 @@ defmodule AwareRental.Inquiries do
     }
   end
 
-  def list_owner_inquiries(%Scope{} = scope, %{
-        status: status,
-        property_id: property_id,
-        kind: kind
-      }) do
+  def list_owner_inquiries(%Scope{} = scope, filters, %{limit: limit, offset: offset})
+      when is_integer(limit) and limit > 0 and is_integer(offset) and offset >= 0 do
     scope
-    |> owner_inquiries_query()
-    |> where_field(:status, status)
-    |> where_field(:property_id, property_id)
-    |> where_field(:kind, kind)
-    |> order_by([inquiry: inquiry], desc: inquiry.inserted_at, desc: inquiry.id)
+    |> ordered_owner_inquiries_query(filters)
+    |> limit(^limit)
+    |> offset(^offset)
     |> preload([property: property], property: property)
+    |> preload(:space_request)
     |> Repo.all()
+  end
+
+  def count_owner_inquiries(%Scope{} = scope, filters) do
+    scope
+    |> filtered_owner_inquiries_query(filters)
+    |> select([inquiry: inquiry], count(inquiry.id))
+    |> Repo.one!()
+  end
+
+  def reduce_owner_inquiry_batches(%Scope{} = scope, filters, accumulator, reducer)
+      when is_function(reducer, 2) do
+    Repo.transact(fn ->
+      batches =
+        scope
+        |> ordered_owner_inquiries_query(filters)
+        |> select([inquiry: inquiry, property: property], %{inquiry | property: property})
+        |> Repo.stream(max_rows: @export_batch_size)
+        |> Stream.chunk_every(@export_batch_size)
+
+      {:ok, Enum.reduce_while(batches, accumulator, reducer)}
+    end)
   end
 
   def get_owner_inquiry!(%Scope{} = scope, inquiry_id) do
     scope
     |> owner_inquiry_query(inquiry_id)
     |> preload([property: property], [:messages, property: property])
+    |> preload(:space_request)
     |> Repo.one!()
   end
 
@@ -127,13 +170,10 @@ defmodule AwareRental.Inquiries do
 
   def list_owner_matched_requests(%Scope{} = scope, options) when is_map(options) do
     scope
-    |> owner_inquiries_query()
-    |> join(:inner, [inquiry: inquiry], space_request in assoc(inquiry, :space_request),
-      as: :space_request
-    )
-    |> where([inquiry: inquiry], inquiry.kind == :space_request and inquiry.status != :closed)
+    |> owner_matched_requests_query(options)
     |> order_by([inquiry: inquiry], desc: inquiry.inserted_at, desc: inquiry.id)
     |> limit_to(options[:limit])
+    |> offset_by(options[:offset])
     |> select([inquiry: inquiry, property: property, space_request: space_request], %{
       inquiry_id: inquiry.id,
       property_name: property.name,
@@ -141,6 +181,13 @@ defmodule AwareRental.Inquiries do
     })
     |> Repo.all()
     |> Enum.map(&matched_request_summary/1)
+  end
+
+  def count_owner_matched_requests(%Scope{} = scope, options) when is_map(options) do
+    scope
+    |> owner_matched_requests_query(options)
+    |> select([inquiry: inquiry], count(inquiry.id))
+    |> Repo.one!()
   end
 
   def owner_counts(%Scope{} = scope) do
@@ -161,6 +208,34 @@ defmodule AwareRental.Inquiries do
     |> where([property: property], property.owner_id == ^owner_id)
   end
 
+  defp filtered_owner_inquiries_query(%Scope{} = scope, %{
+         status: status,
+         property_id: property_id,
+         kind: kind
+       }) do
+    scope
+    |> owner_inquiries_query()
+    |> where_field(:status, status)
+    |> where_field(:property_id, property_id)
+    |> where_field(:kind, kind)
+  end
+
+  defp ordered_owner_inquiries_query(%Scope{} = scope, filters) do
+    scope
+    |> filtered_owner_inquiries_query(filters)
+    |> order_by([inquiry: inquiry], desc: inquiry.inserted_at, desc: inquiry.id)
+  end
+
+  defp owner_matched_requests_query(%Scope{} = scope, options) do
+    scope
+    |> owner_inquiries_query()
+    |> join(:inner, [inquiry: inquiry], space_request in assoc(inquiry, :space_request),
+      as: :space_request
+    )
+    |> where([inquiry: inquiry], inquiry.kind == :space_request and inquiry.status != :closed)
+    |> where_request_voivodeship(options[:voivodeship])
+  end
+
   defp owner_inquiry_query(%Scope{} = scope, inquiry_id) do
     id = stored_id!(inquiry_id)
 
@@ -176,8 +251,21 @@ defmodule AwareRental.Inquiries do
     end
   end
 
+  defp where_request_voivodeship(query, nil), do: query
+
+  defp where_request_voivodeship(query, voivodeship) when is_atom(voivodeship) do
+    where(
+      query,
+      [space_request: space_request],
+      space_request.voivodeship == ^voivodeship or is_nil(space_request.voivodeship)
+    )
+  end
+
   defp limit_to(query, nil), do: query
   defp limit_to(query, count) when is_integer(count) and count > 0, do: limit(query, ^count)
+
+  defp offset_by(query, nil), do: query
+  defp offset_by(query, count) when is_integer(count) and count >= 0, do: offset(query, ^count)
 
   defp matched_request_summary(%{space_request: %SpaceRequest{} = space_request} = match) do
     %{
@@ -219,12 +307,27 @@ defmodule AwareRental.Inquiries do
     |> Repo.insert()
   end
 
-  defp insert_space_request_inquiries(%SpaceRequest{} = space_request, matches) do
+  defp matched_owner_ids(%SpaceRequest{id: space_request_id}) do
+    Inquiry
+    |> from(as: :inquiry)
+    |> join(:inner, [inquiry: inquiry], property in assoc(inquiry, :property), as: :property)
+    |> where([inquiry: inquiry], inquiry.space_request_id == ^space_request_id)
+    |> select([property: property], property.owner_id)
+    |> Repo.all()
+  end
+
+  defp insert_space_request_inquiries(matches, %{
+         space_request: %SpaceRequest{} = space_request,
+         panel_url: panel_url
+       }) do
     Enum.reduce_while(matches, {:ok, []}, fn %Property{} = property, {:ok, inquiries} ->
       with {:ok, inquiry} <-
              space_request |> Inquiry.space_request_changeset(property) |> Repo.insert(),
-           {:ok, _message} <- add_tenant_message(inquiry, space_request.other_requirements) do
-        inquiry = %{inquiry | property: property, message: space_request.other_requirements}
+           {:ok, _message} <- add_tenant_message(inquiry, space_request.other_requirements),
+           {:ok, _jobs} <-
+             inquiry
+             |> owner_notification_jobs(%{owner_id: property.owner_id, panel_url: panel_url})
+             |> Jobs.insert_each() do
         {:cont, {:ok, [inquiry | inquiries]}}
       else
         {:error, reason} -> {:halt, {:error, reason}}
@@ -239,7 +342,7 @@ defmodule AwareRental.Inquiries do
   defp reply_status(:new), do: :taken_up
   defp reply_status(status), do: status
 
-  defp send_owner_message(%Scope{user: user, owner: owner}, %Inquiry{} = inquiry, %{
+  defp send_owner_message(%Scope{user: user}, %Inquiry{} = inquiry, %{
          attrs: attrs,
          status: status
        }) do
@@ -248,50 +351,79 @@ defmodule AwareRental.Inquiries do
              %Message{inquiry_id: inquiry.id, author: :owner, user_id: user.id}
              |> Message.changeset(attrs)
              |> Repo.insert(),
-           {:ok, _inquiry} <-
-             inquiry |> Ecto.Changeset.change(status: status) |> Repo.update() do
-        {:ok, message}
+           {:ok, updated_inquiry} <-
+             inquiry |> Ecto.Changeset.change(status: status) |> Repo.update(),
+           {:ok, _job} <-
+             Oban.insert(
+               DeliverInquiryEmail.job(%{
+                 email: :reply,
+                 inquiry_id: inquiry.id,
+                 message_id: message.id
+               })
+             ) do
+        {:ok, Repo.preload(updated_inquiry, :messages, force: true)}
       end
     end)
+  end
+
+  defp owner_notification_jobs(%Inquiry{id: inquiry_id}, %{
+         owner_id: owner_id,
+         panel_url: panel_url
+       }) do
+    owner_id
+    |> Accounts.list_owner_user_ids()
+    |> Enum.map(fn user_id ->
+      DeliverInquiryEmail.job(%{
+        email: :owner_notification,
+        inquiry_id: inquiry_id,
+        user_id: user_id,
+        panel_url: panel_url
+      })
+    end)
+  end
+
+  defp fetch_inquiry_for_email(inquiry_id) do
+    Inquiry
+    |> from(as: :inquiry)
+    |> where([inquiry: inquiry], inquiry.id == ^inquiry_id)
+    |> preload([:space_request, property: :owner])
+    |> Repo.one()
     |> case do
-      {:ok, message} ->
-        inquiry = %{inquiry | status: status}
-
-        inquiry
-        |> Notifier.deliver_reply(%{body: message.body, user: user, owner: owner})
-        |> log_undelivered("Inquiry #{inquiry.id} reply email")
-
-        {:ok, Repo.preload(inquiry, :messages, force: true)}
-
-      {:error, changeset} ->
-        {:error, changeset}
+      %Inquiry{} = inquiry -> {:ok, %{inquiry | message: opening_tenant_message(inquiry)}}
+      nil -> {:error, :not_found}
     end
   end
 
-  defp confirm_to_tenant(%Inquiry{} = inquiry) do
-    inquiry
-    |> Notifier.deliver_confirmation()
-    |> log_undelivered("Inquiry #{inquiry.id} confirmation email")
+  defp opening_tenant_message(%Inquiry{id: inquiry_id}) do
+    Message
+    |> from(as: :message)
+    |> where([message: message], message.inquiry_id == ^inquiry_id and message.author == :tenant)
+    |> order_by([message: message], asc: message.inserted_at, asc: message.id)
+    |> limit(1)
+    |> select([message: message], message.body)
+    |> Repo.one()
   end
 
-  defp notify_owner_users(%Inquiry{property: %Property{owner_id: owner_id}} = inquiry, panel_url) do
-    owner_id
-    |> Accounts.list_owner_user_emails()
-    |> Enum.each(fn owner_user_email ->
-      inquiry
-      |> Notifier.deliver_owner_notification(%{to: owner_user_email, panel_url: panel_url})
-      |> log_undelivered("Inquiry #{inquiry.id} Owner notification email")
-    end)
+  defp fetch_owner_user_email(%Inquiry{property: %Property{owner_id: owner_id}}, user_id) do
+    case Accounts.get_owner_user_email(owner_id, user_id) do
+      nil -> {:error, :not_found}
+      owner_user_email -> {:ok, owner_user_email}
+    end
   end
 
-  defp log_undelivered({:ok, _delivery}, _description), do: :ok
-
-  defp log_undelivered({:error, reason}, description) do
-    Logger.error("#{description} was not delivered: #{Mailer.failure_type(reason)}")
+  defp fetch_owner_message(%Inquiry{id: inquiry_id}, message_id) do
+    Message
+    |> from(as: :message)
+    |> where(
+      [message: message],
+      message.id == ^message_id and message.inquiry_id == ^inquiry_id and
+        message.author == :owner
+    )
+    |> preload(:user)
+    |> Repo.one()
+    |> case do
+      %Message{user: %User{}} = message -> {:ok, message}
+      _missing -> {:error, :not_found}
+    end
   end
-
-  defp failure_type(%Ecto.Changeset{errors: errors}),
-    do: "invalid #{errors |> Keyword.keys() |> Enum.map_join(", ", &Atom.to_string/1)}"
-
-  defp failure_type(reason), do: Mailer.failure_type(reason)
 end

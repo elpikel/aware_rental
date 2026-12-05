@@ -11,8 +11,10 @@ defmodule AwareRental.CSV do
   @separator_sniff_bytes 64 * 1024
 
   def encode(rows) when is_list(rows) do
-    [@byte_order_mark | Enum.map(rows, &encode_row/1)]
+    [@byte_order_mark | encode_rows(rows)]
   end
+
+  def encode_rows(rows) when is_list(rows), do: Enum.map(rows, &encode_row/1)
 
   def decode(binary) when is_binary(binary) do
     text = String.replace_prefix(binary, @byte_order_mark, "")

@@ -48,6 +48,9 @@ defmodule AwareRental.Validations do
     |> validate_max_length(field, max_length)
   end
 
+  def valid_email?(email) when is_binary(email),
+    do: String.length(email) <= @max_email_length and Regex.match?(@email_format, email)
+
   def validate_email(changeset, field) do
     changeset
     |> validate_format(field, @email_format, message: "Podaj adres e-mail, np. jan@firma.pl")

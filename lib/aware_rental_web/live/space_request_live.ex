@@ -4,7 +4,6 @@ defmodule AwareRentalWeb.SpaceRequestLive do
 
   import AwareRentalWeb.FormComponents
 
-  alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.Properties.Filter
   alias AwareRental.Properties.Property
@@ -166,7 +165,7 @@ defmodule AwareRentalWeb.SpaceRequestLive do
                 />
                 <.select_field
                   field={@form[:lease_length]}
-                  label="Długość najmu"
+                  label={SpaceRequest.field_label(:lease_length)}
                   options={lease_length_options()}
                 />
               </.form_group>
@@ -174,12 +173,12 @@ defmodule AwareRentalWeb.SpaceRequestLive do
               <.form_group id="requirements" legend="Wymagania">
                 <.select_field
                   field={@form[:property_type]}
-                  label="Typ obiektu"
+                  label={SpaceRequest.field_label(:property_type)}
                   options={property_type_options()}
                 />
                 <.select_field
                   field={@form[:min_clear_height_m]}
-                  label="Wysokość składowania"
+                  label={SpaceRequest.field_label(:min_clear_height_m)}
                   options={clear_height_options()}
                 />
                 <div class="flex flex-wrap gap-x-5 gap-y-1 sm:col-span-2">
@@ -343,7 +342,7 @@ defmodule AwareRentalWeb.SpaceRequestLive do
       %{value: nil, label: "Dowolna"}
       | Enum.map(
           SpaceRequest.clear_heights_m(),
-          &%{value: &1, label: "od #{Measures.metres(&1)}"}
+          &%{value: &1, label: SpaceRequest.clear_height_label(&1)}
         )
     ]
   end

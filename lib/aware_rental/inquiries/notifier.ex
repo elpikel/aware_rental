@@ -10,6 +10,7 @@ defmodule AwareRental.Inquiries.Notifier do
   alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.Owners.Owner
+  alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRental.Validations
 
   @tenant_footer_note "Dostajesz tę wiadomość, bo ten adres e-mail podano w zapytaniu na AwareRental."
@@ -154,8 +155,18 @@ defmodule AwareRental.Inquiries.Notifier do
 
   defp owner_facts(%Inquiry{} = inquiry) do
     [%{label: "Źródło", value: Inquiry.source_label(inquiry.kind)}] ++
-      need_facts(inquiry) ++ [%{label: "Firma", value: Inquiry.tenant_label(inquiry)}]
+      owner_need_facts(inquiry) ++ [%{label: "Firma", value: Inquiry.tenant_label(inquiry)}]
   end
+
+  defp owner_need_facts(%Inquiry{kind: :space_request, space_request: %SpaceRequest{}} = inquiry) do
+    [
+      %{label: "Potrzebna powierzchnia", value: SpaceRequest.area_label(inquiry.space_request)},
+      %{label: "Termin wprowadzenia", value: MoveIn.label(inquiry.move_in)}
+      | SpaceRequest.parameter_facts(inquiry.space_request)
+    ]
+  end
+
+  defp owner_need_facts(%Inquiry{} = inquiry), do: need_facts(inquiry)
 
   defp fact_lines(facts), do: Enum.map_join(facts, "\n", &"#{&1.label}: #{&1.value}")
 

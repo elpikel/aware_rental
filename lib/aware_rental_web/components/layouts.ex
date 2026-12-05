@@ -50,7 +50,7 @@ defmodule AwareRentalWeb.Layouts do
         <ul id="account-links" class={account_links_classes()}>
           <%= if @current_scope do %>
             <li class="flex">
-              <a id="panel-link" href={~p"/panel"} class={nav_link_classes()}>Panel</a>
+              <a id="panel-link" href={~p"/panel"} class={account_link_classes(:muted)}>Panel</a>
             </li>
             <li class="flex"><.logout_link /></li>
           <% else %>
@@ -101,7 +101,9 @@ defmodule AwareRentalWeb.Layouts do
         <.nav_links id="panel-menu-links" entries={@nav_entries} current={@current} />
         <ul id="panel-account-links" class={account_links_classes()}>
           <li class="flex">
-            <a id="tenant-view-link" href={~p"/"} class={nav_link_classes()}>Widok najemcy</a>
+            <a id="tenant-view-link" href={~p"/"} class={account_link_classes(:bright)}>
+              Widok najemcy
+            </a>
           </li>
           <li class="flex"><.logout_link /></li>
         </ul>
@@ -202,7 +204,7 @@ defmodule AwareRentalWeb.Layouts do
 
   defp site_header(assigns) do
     ~H"""
-    <header class="relative flex min-h-16 shrink-0 items-stretch justify-between gap-4 bg-ink px-4 text-white md:gap-8 md:px-8">
+    <header class="relative flex min-h-16 shrink-0 items-stretch justify-between gap-4 bg-ink px-4 text-white xl:gap-9 xl:px-8">
       <a
         id="logo-link"
         href={~p"/"}
@@ -225,7 +227,7 @@ defmodule AwareRentalWeb.Layouts do
         aria-label="Menu"
         phx-click={toggle_main_nav()}
         class={[
-          "-mr-2 inline-flex size-11 items-center justify-center self-center rounded-lg text-white md:hidden",
+          "-mr-2 inline-flex size-11 items-center justify-center self-center rounded-lg text-white xl:hidden",
           "transition-colors duration-150 hover:bg-white/10",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         ]}
@@ -238,7 +240,7 @@ defmodule AwareRentalWeb.Layouts do
         aria-label={@nav_label}
         class={[
           "absolute inset-x-0 top-full z-40 hidden border-t border-white/10 bg-ink shadow-lg",
-          "md:static md:z-auto md:flex md:items-stretch md:border-0 md:bg-transparent md:shadow-none"
+          "xl:static xl:z-auto xl:flex xl:flex-1 xl:items-stretch xl:border-0 xl:bg-transparent xl:shadow-none"
         ]}
       >
         {render_slot(@inner_block)}
@@ -253,7 +255,7 @@ defmodule AwareRentalWeb.Layouts do
 
   defp nav_links(assigns) do
     ~H"""
-    <ul id={@id} class="flex flex-col px-4 py-2 md:flex-row md:items-stretch md:gap-6 md:p-0">
+    <ul id={@id} class="flex flex-col px-4 py-2 xl:flex-row xl:items-stretch xl:gap-6 xl:p-0">
       <li :for={entry <- @entries} class="flex">
         <a
           id={entry.id}
@@ -280,7 +282,12 @@ defmodule AwareRentalWeb.Layouts do
 
   defp logout_link(assigns) do
     ~H"""
-    <.link id="logout-link" href={~p"/wyloguj"} method="delete" class={nav_link_classes()}>
+    <.link
+      id="logout-link"
+      href={~p"/wyloguj"}
+      method="delete"
+      class={account_link_classes(:muted)}
+    >
       Wyloguj
     </.link>
     """
@@ -315,16 +322,16 @@ defmodule AwareRentalWeb.Layouts do
         label: "Wszystkie oferty"
       },
       %{
-        id: "panel-nav-add-property",
-        href: ~p"/panel/nieruchomosci/nowa",
-        current: :add_property,
-        label: "Dodaj nieruchomość"
-      },
-      %{
         id: "panel-nav-data-sources",
         href: ~p"/panel/zrodla-danych",
         current: :data_sources,
         label: "Źródła danych"
+      },
+      %{
+        id: "panel-nav-add-property",
+        href: ~p"/panel/nieruchomosci/nowa",
+        current: :add_property,
+        label: "Dodaj nieruchomość"
       }
     ]
   end
@@ -357,32 +364,41 @@ defmodule AwareRentalWeb.Layouts do
   defp account_links_classes do
     [
       "flex flex-col border-t border-white/10 px-4 py-2",
-      "md:ml-6 md:flex-row md:items-center md:gap-4 md:border-0 md:p-0"
+      "xl:ml-auto xl:flex-row xl:items-center xl:gap-5 xl:border-0 xl:p-0"
     ]
   end
 
   defp owner_login_link_classes do
     [
-      "flex min-h-11 w-full items-center px-3 text-sm font-semibold text-white transition-colors",
-      "md:w-auto md:rounded-lg md:border md:border-white/30 md:px-4 md:hover:border-white md:hover:bg-white/10",
+      "flex min-h-11 w-full items-center px-3 text-sm font-bold whitespace-nowrap text-white transition-colors",
+      "xl:min-h-10 xl:w-auto xl:rounded-lg xl:bg-white xl:px-4 xl:text-ink xl:hover:bg-ground",
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+    ]
+  end
+
+  defp account_link_classes(tone) do
+    [
+      "flex min-h-11 w-full items-center px-3 text-sm font-semibold whitespace-nowrap transition-colors hover:text-white",
+      "xl:w-auto xl:px-1",
+      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
+      if(tone == :bright, do: "text-white", else: "text-nav-muted")
     ]
   end
 
   defp nav_link_classes do
     [
-      "flex min-h-11 w-full items-center px-3 text-sm text-nav-muted transition-colors hover:text-white",
-      "md:w-auto md:px-1",
+      "flex min-h-11 w-full items-center px-3 text-[15px] whitespace-nowrap text-nav-muted transition-colors hover:text-white",
+      "xl:w-auto xl:px-1",
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand",
       "aria-[current=page]:font-bold aria-[current=page]:text-white",
       "aria-[current=page]:shadow-[inset_3px_0_0_var(--color-brand)]",
-      "md:aria-[current=page]:shadow-[inset_0_-3px_0_var(--color-brand)]"
+      "xl:aria-[current=page]:shadow-[inset_0_-3px_0_var(--color-brand)]"
     ]
   end
 
   defp call_to_action_classes do
     [
-      "group flex min-h-11 w-full items-center px-3 text-sm md:w-auto md:px-0",
+      "group flex min-h-11 w-full items-center px-3 text-sm whitespace-nowrap xl:w-auto xl:px-0",
       "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
     ]
   end

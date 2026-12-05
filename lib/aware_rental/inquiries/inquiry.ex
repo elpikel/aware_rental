@@ -96,8 +96,14 @@ defmodule AwareRental.Inquiries.Inquiry do
 
   def tenant_contact(%__MODULE__{show_company: false}), do: nil
 
-  def tenant_contact(%__MODULE__{} = inquiry),
-    do: %{name: inquiry.name, email: inquiry.email, advisor_email: inquiry.advisor_email}
+  def tenant_contact(%__MODULE__{} = inquiry) do
+    %{
+      name: inquiry.name,
+      email: inquiry.email,
+      advisor_email: inquiry.advisor_email,
+      phone: tenant_phone(inquiry.space_request)
+    }
+  end
 
   def advisor_in_conversation?(%__MODULE__{advisor_email: advisor_email}),
     do: is_binary(advisor_email)
@@ -105,6 +111,8 @@ defmodule AwareRental.Inquiries.Inquiry do
   def statuses, do: @statuses
 
   def kinds, do: @kinds
+
+  def form_kinds, do: @form_kinds
 
   def max_length(field) when field in [:name, :company], do: @max_text_length
   def max_length(field) when field in [:email, :advisor_email], do: Validations.max_email_length()
@@ -120,9 +128,15 @@ defmodule AwareRental.Inquiries.Inquiry do
   def source_label(:visit_request), do: "Prośba o wizytę"
   def source_label(:space_request), do: "Zapotrzebowanie"
 
+  def source_detail_label(:space_request), do: "Zapotrzebowanie najemcy"
+  def source_detail_label(kind), do: source_label(kind)
+
   def source_short_label(:message), do: "Formularz"
   def source_short_label(:visit_request), do: "Prośba o wizytę"
   def source_short_label(:space_request), do: "Zapotrzebowanie"
+
+  defp tenant_phone(%SpaceRequest{phone: phone}), do: phone
+  defp tenant_phone(_space_request), do: nil
 
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(text), do: text

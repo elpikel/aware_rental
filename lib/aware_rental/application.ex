@@ -10,6 +10,7 @@ defmodule AwareRental.Application do
     children = [
       AwareRentalWeb.Telemetry,
       AwareRental.Repo,
+      {Oban, Application.fetch_env!(:aware_rental, Oban)},
       {DNSCluster, query: Application.get_env(:aware_rental, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: AwareRental.PubSub},
       {Task.Supervisor, name: AwareRental.Imports.ReaderSupervisor, max_children: 4},

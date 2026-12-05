@@ -324,6 +324,116 @@ defmodule AwareRentalWeb.Panel.DemandLiveTest do
     assert text(view, "#no-matched-requests") == "Brak pasujących zapotrzebowań."
   end
 
+  test "choosing a Voivodeship narrows the matching requests to that Voivodeship and to all of Poland, and the count follows",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property_fixture(%{owner: owner, voivodeship: :mazowieckie, available_area_m2: 10_000})
+    property_fixture(%{owner: owner, voivodeship: :slaskie, available_area_m2: 10_000})
+
+    for_masovia = create_space_request(%{"voivodeship" => "mazowieckie"})
+    nationwide = create_space_request(%{"voivodeship" => ""})
+    for_silesia = create_space_request(%{"voivodeship" => "slaskie"})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert text(view, "#matched-requests-count") == "Wyniki: 3"
+
+    view
+    |> form("#demand-filters", filters: %{woj: "mazowieckie", okres: "days_30"})
+    |> render_change()
+
+    assert ids(view, "#matched-requests-list > li[id^='matched-request-']") == [
+             "matched-request-#{inquiry_id(nationwide)}",
+             "matched-request-#{inquiry_id(for_masovia)}"
+           ]
+
+    refute has_element?(view, "#matched-request-#{inquiry_id(for_silesia)}")
+    assert text(view, "#matched-requests-count") == "Wyniki: 2"
+    refute has_element?(view, "#no-matched-requests")
+  end
+
+  test "with a Voivodeship chosen and no matching request the section says none fits in this Voivodeship",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property_fixture(%{
+      owner: owner,
+      voivodeship: :slaskie,
+      total_area_m2: 20_000,
+      available_area_m2: 20_000
+    })
+
+    create_space_request(%{"voivodeship" => "slaskie"})
+
+    {:ok, view, _html} =
+      conn |> log_in_user(user_fixture(%{owner: owner})) |> live("#{@path}?woj=mazowieckie")
+
+    assert ids(view, "#matched-requests-list > li[id^='matched-request-']") == []
+    assert text(view, "#matched-requests-count") == "Wyniki: 0"
+
+    assert text(view, "#no-matched-requests") ==
+             "Brak pasujących zapotrzebowań w tym województwie."
+  end
+
+  test "Voivodeships beyond the top four are counted together as Pozostałe województwa", %{
+    conn: conn
+  } do
+    recent = DateTime.add(DateTime.utc_now(), -1, :day)
+
+    for voivodeship <- ~w(mazowieckie mazowieckie slaskie lodzkie malopolskie wielkopolskie) do
+      space_request_at(%{"voivodeship" => voivodeship}, recent)
+    end
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@path)
+
+    assert List.last(demand_rows(view, "#demand-voivodeship")) ==
+             row("Pozostałe województwa", 17)
+
+    assert length(demand_rows(view, "#demand-voivodeship")) == 5
+  end
+
+  test "the filters have labels for screen readers only", %{conn: conn} do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@path)
+
+    assert texts(view, "#demand-filters label.sr-only") == ["Województwo", "Okres"]
+    assert texts(view, "#demand-filters label:not(.sr-only)") == []
+  end
+
+  test "the matching requests come 50 at a time, the count covers all of them and the button loads the rest",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property_fixture(%{owner: owner})
+
+    requests =
+      for index <- 1..51 do
+        space_request = create_space_request(%{"area_min_m2" => "2000"})
+
+        Inquiry
+        |> Repo.get_by!(space_request_id: space_request.id)
+        |> Ecto.Changeset.change(
+          inserted_at: DateTime.add(~U[2026-12-01 10:00:00Z], -index, :minute)
+        )
+        |> Repo.update!()
+      end
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert ids(view, "#matched-requests-list > li[id^='matched-request-']") ==
+             requests |> Enum.take(50) |> Enum.map(&"matched-request-#{&1.id}")
+
+    assert text(view, "#matched-requests-count") == "Wyniki: 51"
+    assert text(view, "#show-more-matched-requests") == "Pokaż kolejne 1"
+    assert text(view, "#show-more-matched-requests-count") == "Pokazano 50 z 51"
+
+    view |> element("#show-more-matched-requests") |> render_click()
+
+    assert ids(view, "#matched-requests-list > li[id^='matched-request-']") ==
+             Enum.map(requests, &"matched-request-#{&1.id}")
+
+    refute has_element?(view, "#show-more-matched-requests")
+  end
+
   test "no company, Tenant name or email appears anywhere on the page, even for a request with its company shown",
        %{conn: conn} do
     owner = owner_fixture()
@@ -366,7 +476,12 @@ defmodule AwareRentalWeb.Panel.DemandLiveTest do
         panel_options()
       )
 
+    Oban.drain_queue(queue: :matching)
     space_request
+  end
+
+  defp inquiry_id(%SpaceRequest{id: space_request_id}) do
+    Repo.get_by!(Inquiry, space_request_id: space_request_id).id
   end
 
   defp row(label, percent),

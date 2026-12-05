@@ -38,6 +38,14 @@ _Avoid_: Unpublished listing, sketch, work in progress
 A separately rentable part of a Property, with its own area, status (leased, negotiating, available or in preparation) and optional label. A Property's available area and smallest Unit follow from its available Units.
 _Avoid_: Module, bay, hall
 
+**Building** (Budynek):
+A named building of a Property with its area, written by the Owner (e.g. "Budynek A", 33 700 m²). A Property has up to eight; they are descriptive and are not Units.
+_Avoid_: Hall, block, warehouse
+
+**Distance** (Odległość):
+A place near a Property and how far it is, both written by the Owner (e.g. "Autostrada A2, węzeł Pruszków", "1,5 km"). A Property has up to four; the first is one of its key facts.
+_Avoid_: Proximity, travel time, POI
+
 **Availability Confirmation** (Dostępność potwierdzona):
 The date on which an Owner last confirmed that a Property available now is still available, shown to Tenants on the Property page. Publishing such a Property sets it.
 _Avoid_: Refresh, verification, last update

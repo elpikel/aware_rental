@@ -75,7 +75,7 @@ if config_env() == :prod do
       You can generate one by calling: mix phx.gen.secret
       """
 
-  host = System.get_env("PHX_HOST") || "example.com"
+  host = System.get_env("PHX_HOST") || "awarerental.com"
 
   config :aware_rental, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
@@ -83,6 +83,9 @@ if config_env() == :prod do
 
   config :aware_rental, AwareRentalWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
+    # LiveView connects only from the domain and its www address; the proxy
+    # redirects www to the bare domain (README, Deploy).
+    check_origin: ["https://#{host}", "https://www.#{host}"],
     http: [
       # Enable IPv6 and bind on all interfaces.
       # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
@@ -124,21 +127,27 @@ if config_env() == :prod do
   #
   # Check `Plug.SSL` for all available options in `force_ssl`.
 
-  # ## Configuring the mailer
+  # ## Mailer
   #
-  # In production you need to configure the mailer to use a different adapter.
-  # Here is an example configuration for Mailgun:
-  #
-  #     config :aware_rental, AwareRental.Mailer,
-  #       adapter: Swoosh.Adapters.Mailgun,
-  #       api_key: System.get_env("MAILGUN_API_KEY"),
-  #       domain: System.get_env("MAILGUN_DOMAIN")
-  #
-  # Most non-SMTP adapters require an API client. Swoosh supports Req, Hackney,
-  # and Finch out-of-the-box. This configuration is typically done at
-  # compile-time in your config/prod.exs:
-  #
-  #     config :swoosh, :api_client, Swoosh.ApiClient.Req
-  #
-  # See https://swoosh.hexdocs.pm/Swoosh.html#module-installation for details.
+  # Set-password links, Inquiries and team notifications go by email, so production
+  # does not start without a mail service. Brevo sends the emails; MAIL_FROM must be
+  # a sender verified in Brevo. Swoosh's API client (Req) is set in config/prod.exs.
+  brevo_api_key =
+    System.get_env("BREVO_API_KEY") ||
+      raise """
+      environment variable BREVO_API_KEY is missing.
+      Create one in Brevo under SMTP & API > API keys.
+      """
+
+  team_email =
+    System.get_env("TEAM_EMAIL") ||
+      raise """
+      environment variable TEAM_EMAIL is missing.
+      It is the team inbox that receives Owner registrations and Call Requests.
+      """
+
+  config :aware_rental, AwareRental.Mailer, adapter: Swoosh.Adapters.Brevo, api_key: brevo_api_key
+
+  config :aware_rental, :mail_from, System.get_env("MAIL_FROM") || "kontakt@awarerental.com"
+  config :aware_rental, :team_email, team_email
 end

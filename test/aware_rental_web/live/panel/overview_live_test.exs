@@ -123,7 +123,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     assert text(view, "#no-properties") == "Nie masz jeszcze żadnej nieruchomości."
     assert card_ids(view) == []
-    refute has_element?(view, "#show-all-properties")
+    refute has_element?(view, "#show-more-properties")
   end
 
   test "the summary counts the Owner's Properties, available area, views, Inquiries, qualified and site visits",
@@ -152,7 +152,19 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
              %{role: "visits", label: "Wizyty na miejscu", value: "2"}
            ]
 
-    assert has_element?(view, "#summary [data-role='available'].bg-brand-soft")
+    assert attribute(view, "#summary [data-role='available']", "data-highlighted") == "true"
+    assert texts(view, "#summary > div[data-highlighted]") == ["Dostępne 15#{@nbsp}293#{@nbsp}m²"]
+  end
+
+  test "the summary is one labelled section holding a description list of six cells", %{
+    conn: conn
+  } do
+    {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(~p"/panel")
+
+    assert attribute(view, "section#summary-section", "aria-label") == "Podsumowanie"
+    assert has_element?(view, "section#summary-section > dl#summary")
+    assert attribute(view, "#summary", "role") == nil
+    assert length(texts(view, "#summary > div")) == 6
   end
 
   test "the legend names the four Unit statuses", %{conn: conn} do
@@ -171,9 +183,8 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert has_element?(view, "#legend-in_preparation .bg-hatched")
   end
 
-  test "a Property's Units are blocks sized by area with status, tenant and lease end", %{
-    conn: conn
-  } do
+  test "a Property's Units are blocks sized by area with the tenant or the status, and the lease end",
+       %{conn: conn} do
     owner = owner_fixture()
     property = property_fixture(%{owner: owner})
 
@@ -198,30 +209,48 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     preparing = unit_fixture(%{property: property, area_m2: 500, status: :in_preparation})
 
+    leased_without_tenant =
+      unit_fixture(%{
+        property: property,
+        area_m2: 7_000,
+        status: :leased,
+        lease_end: ~D[2027-06-01]
+      })
+
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
     assert blocks(view, "#occupancy-#{property.id}") == [
              %{
                id: "unit-#{leased.id}",
-               text: "18#{@nbsp}900#{@nbsp}m² Wynajęte Najemca A, logistyka do 03.2029",
+               text: "18#{@nbsp}900#{@nbsp}m² Najemca A, logistyka do 03.2029",
                style: "flex-grow: 18900"
              },
              %{
                id: "unit-#{available.id}",
-               text: "2#{@nbsp}380#{@nbsp}m² Dostępne",
+               text: "2#{@nbsp}380#{@nbsp}m² Wolne",
                style: "flex-grow: 2380"
              },
              %{
                id: "unit-#{negotiating.id}",
-               text: "12#{@nbsp}913#{@nbsp}m² W negocjacjach Rozmowy z jednym najemcą",
+               text: "12#{@nbsp}913#{@nbsp}m² Rozmowy z jednym najemcą",
                style: "flex-grow: 12913"
              },
              %{
                id: "unit-#{preparing.id}",
                text: "500#{@nbsp}m² W przygotowaniu",
                style: "flex-grow: 500"
+             },
+             %{
+               id: "unit-#{leased_without_tenant.id}",
+               text: "7#{@nbsp}000#{@nbsp}m² Wynajęte do 06.2027",
+               style: "flex-grow: 7000"
              }
            ]
+
+    assert text(view, "#unit-#{leased.id} [data-role='tenant']") == "Najemca A, logistyka"
+    refute has_element?(view, "#unit-#{leased.id} [data-role='caption']")
+    assert text(view, "#unit-#{available.id} [data-role='caption']") == "Wolne"
+    assert text(view, "#unit-#{leased.id} [data-role='lease-end']") == "do 03.2029"
 
     assert attribute(view, "#occupancy-#{property.id}", "role") == "group"
 
@@ -272,21 +301,65 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert has_element?(view, "#property-block-#{planned.id}.bg-hatched")
   end
 
-  test "four Properties are shown and the button shows all of them", %{conn: conn} do
+  test "the first cards are the Properties with Units, then the rest by name", %{conn: conn} do
     owner = owner_fixture()
+    plain_a = property_fixture(%{owner: owner, name: "A"})
+    with_units_b = property_fixture(%{owner: owner, name: "B"})
+    draft_c = draft_property_fixture(%{owner: owner, name: "C"})
+    unit_fixture(%{property: with_units_b})
 
-    properties =
-      for name <- ["A", "B", "C", "D", "E"], do: property_fixture(%{owner: owner, name: name})
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert card_ids(view) == [
+             "properties-#{with_units_b.id}",
+             "properties-#{plain_a.id}",
+             "properties-#{draft_c.id}"
+           ]
+  end
+
+  test "four Properties are shown first and each click on the button shows the next 20, focusing the first new card",
+       %{conn: conn} do
+    owner = owner_fixture()
+    properties = for index <- 1..25, do: property_fixture(%{owner: owner, name: name_at(index)})
 
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
     assert card_ids(view) == properties |> Enum.take(4) |> Enum.map(&"properties-#{&1.id}")
-    assert text(view, "#show-all-properties") == "Pokaż wszystkie 5 nieruchomości"
+    assert text(view, "button#show-more-properties") == "Pokaż kolejne 20"
+    assert text(view, "#show-more-properties-count") == "Pokazano 4 z 25"
+    assert attribute(view, "#show-more-properties", "type") == "button"
+    assert attribute(view, "#show-more-properties", "href") == nil
 
-    view |> element("#show-all-properties") |> render_click()
+    view |> element("#show-more-properties") |> render_click()
+
+    assert card_ids(view) == properties |> Enum.take(24) |> Enum.map(&"properties-#{&1.id}")
+    assert text(view, "#show-more-properties") == "Pokaż kolejne 1"
+    assert text(view, "#show-more-properties-count") == "Pokazano 24 z 25"
+
+    fifth = Enum.at(properties, 4)
+
+    assert attribute(view, "#properties-#{fifth.id}", "phx-mounted") ==
+             Phoenix.json_library().encode!([["focus", %{}]])
+
+    assert attribute(view, "#properties-#{fifth.id}", "tabindex") == "-1"
+    assert attribute(view, "#properties-#{hd(properties).id}", "phx-mounted") == nil
+
+    view |> element("#show-more-properties") |> render_click()
 
     assert card_ids(view) == Enum.map(properties, &"properties-#{&1.id}")
-    refute has_element?(view, "#show-all-properties")
+    refute has_element?(view, "#show-more-properties")
+  end
+
+  test "the Property count and cards never include another Owner's Properties", %{conn: conn} do
+    owner = owner_fixture()
+    for index <- 1..5, do: property_fixture(%{owner: owner, name: name_at(index)})
+    for _index <- 1..3, do: property_fixture()
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert text(view, "#show-more-properties-count") == "Pokazano 4 z 5"
+    view |> element("#show-more-properties") |> render_click()
+    assert length(card_ids(view)) == 5
   end
 
   test "an Owner with exactly four Properties sees them all without the show-all button", %{
@@ -298,7 +371,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
     assert length(card_ids(view)) == 4
-    refute has_element?(view, "#show-all-properties")
+    refute has_element?(view, "#show-more-properties")
   end
 
   test "a card shows the total, the free area and when availability was confirmed", %{
@@ -323,6 +396,57 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     assert text(view, "#confirm-availability-#{property.id}") == "Potwierdź dostępność"
     refute has_element?(view, "#confirm-availability-#{property.id}.bg-brand")
+  end
+
+  test "with nothing free the card names the area being negotiated, never 0 m² wolne", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner, total_area_m2: 52_302})
+    unit_fixture(%{property: property, area_m2: 30_000, status: :leased})
+    unit_fixture(%{property: property, area_m2: 10_000, status: :negotiating})
+    unit_fixture(%{property: property, area_m2: 2_913, status: :negotiating})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert text(view, "#property-figures-#{property.id}") ==
+             "52#{@nbsp}302#{@nbsp}m². 12#{@nbsp}913#{@nbsp}m² w negocjacjach. Dostępność jeszcze niepotwierdzona."
+
+    assert text(view, "#property-figures-#{property.id} [data-role='negotiating-area']") ==
+             "12#{@nbsp}913#{@nbsp}m² w negocjacjach."
+
+    refute has_element?(view, "#property-figures-#{property.id} [data-role='free-area']")
+  end
+
+  test "with nothing free and nothing negotiated the card has no bold part", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner, total_area_m2: 20_000})
+    unit_fixture(%{property: property, area_m2: 20_000, status: :leased})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert text(view, "#property-figures-#{property.id}") ==
+             "20#{@nbsp}000#{@nbsp}m². Dostępność jeszcze niepotwierdzona."
+
+    refute has_element?(view, "#property-figures-#{property.id} strong")
+  end
+
+  test "a card under construction shows the total and the completion date line without a free area",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    property =
+      property_fixture(%{
+        owner: owner,
+        status: :under_construction,
+        total_area_m2: 240_000,
+        available_area_m2: 0
+      })
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert text(view, "#property-figures-#{property.id}") ==
+             "240#{@nbsp}000#{@nbsp}m². Termin oddania jeszcze nieustalony."
   end
 
   test "confirming availability stores today, says so on the card and on the public page", %{
@@ -376,7 +500,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     refute has_element?(view, "#confirm-availability-#{fresh.id}.bg-brand")
   end
 
-  test "a Property under construction or planned gets the completion date form instead of confirming",
+  test "a Property under construction or planned gets the completion date button instead of confirming",
        %{conn: conn} do
     owner = owner_fixture()
     building = property_fixture(%{owner: owner, name: "A", status: :under_construction})
@@ -386,14 +510,35 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
     for property <- [building, planned] do
-      assert has_element?(view, "#completion-form-#{property.id} input[type='date']")
       assert text(view, "#set-completion-date-#{property.id}") == "Ustaw termin oddania"
+      assert attribute(view, "#set-completion-date-#{property.id}", "aria-expanded") == "false"
+      refute has_element?(view, "#completion-form-#{property.id}")
       refute has_element?(view, "#confirm-availability-#{property.id}")
       assert status_line(view, property) == "Termin oddania jeszcze nieustalony."
     end
 
-    refute has_element?(view, "#completion-form-#{available.id}")
+    refute has_element?(view, "#set-completion-date-#{available.id}")
     assert has_element?(view, "#confirm-availability-#{available.id}")
+  end
+
+  test "Ustaw termin oddania reveals the date field under the heading and hides it again", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner, status: :under_construction})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    view |> element("#set-completion-date-#{property.id}") |> render_click()
+
+    assert has_element?(view, "#completion-form-#{property.id} input[type='date']")
+    assert text(view, "#completion-form-#{property.id} label") == "Termin oddania"
+    assert text(view, "#save-completion-date-#{property.id}") == "Zapisz termin"
+    assert attribute(view, "#set-completion-date-#{property.id}", "aria-expanded") == "true"
+
+    view |> element("#set-completion-date-#{property.id}") |> render_click()
+
+    refute has_element?(view, "#completion-form-#{property.id}")
   end
 
   test "a completion date set on the panel is shown on the card and the public page", %{
@@ -405,6 +550,8 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
+    view |> element("#set-completion-date-#{property.id}") |> render_click()
+
     view
     |> form("#completion-form-#{property.id}",
       completion: %{completion_date: Date.to_iso8601(completion_date)}
@@ -413,6 +560,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     assert Repo.reload!(property).completion_date == completion_date
     assert status_line(view, property) == "Termin oddania #{dotted(completion_date)}."
+    refute has_element?(view, "#completion-form-#{property.id}")
 
     {:ok, public_view, _html} = live(build_conn(), ~p"/nieruchomosci/#{Property.slug(property)}")
 
@@ -425,6 +573,8 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     yesterday = Date.shift(Date.utc_today(), day: -1)
 
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    view |> element("#set-completion-date-#{property.id}") |> render_click()
 
     view
     |> form("#completion-form-#{property.id}",
@@ -469,7 +619,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert unit.label == "B2"
     assert unit.property_id == property.id
 
-    assert text(view, "#unit-#{unit.id}") == "7#{@nbsp}275#{@nbsp}m² Dostępne"
+    assert text(view, "#unit-#{unit.id}") == "7#{@nbsp}275#{@nbsp}m² Wolne"
 
     assert text(view, "#property-figures-#{property.id} strong") ==
              "7#{@nbsp}275#{@nbsp}m² wolne."
@@ -514,7 +664,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
              Repo.reload!(unit)
 
     assert text(view, "#unit-#{unit.id}") ==
-             "13#{@nbsp}000#{@nbsp}m² Wynajęte Najemca D do 01.2031"
+             "13#{@nbsp}000#{@nbsp}m² Najemca D do 01.2031"
 
     assert attribute(view, "#unit-#{unit.id}", "style") == "flex-grow: 13000"
   end
@@ -556,7 +706,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     refute has_element?(view, "#unit-#{deleted.id}")
     assert has_element?(view, "#unit-#{kept.id}")
     assert Repo.all(Unit) |> Enum.map(& &1.id) == [kept.id]
-    assert text(view, "#property-figures-#{property.id} strong") == "0#{@nbsp}m² wolne."
+    refute has_element?(view, "#property-figures-#{property.id} strong")
   end
 
   test "Anuluj and the Escape key close the Unit form without saving", %{conn: conn} do
@@ -598,7 +748,8 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     view |> element("#unit-#{unit.id}") |> render_click()
     view |> form("#unit-form", unit: %{status: "negotiating"}) |> render_submit()
 
-    assert text(view, "#property-figures-#{property.id} strong") == "0#{@nbsp}m² wolne."
+    assert text(view, "#property-figures-#{property.id} strong") ==
+             "12#{@nbsp}913#{@nbsp}m² w negocjacjach."
 
     {:ok, search_view, _html} = live(build_conn(), ~p"/")
 
@@ -630,6 +781,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     for {event, params} <- [
           {"confirm_availability", %{"property_id" => foreign.id}},
+          {"toggle_completion_form", %{"property_id" => foreign.id}},
           {"set_completion_date",
            %{
              "property_id" => foreign.id,
@@ -726,6 +878,20 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     refute has_element?(view, "#confirm-availability-#{property.id}")
   end
 
+  test "a crafted completion date toggle for an available Property shows no date field", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner, status: :available})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    render_click(view, "toggle_completion_form", %{"property_id" => property.id})
+
+    refute has_element?(view, "#completion-form-#{property.id}")
+    assert has_element?(view, "#confirm-availability-#{property.id}")
+  end
+
   test "a crafted event for a hidden Property while the list is collapsed adds no card", %{
     conn: conn
   } do
@@ -762,7 +928,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert text(view, "#rents") ==
              "Podaj stawki czynszu Najemcy mogą filtrować i sortować po cenie. Oferta bez stawki wypada z takich wyników. Brakuje stawek: 2 Uzupełnij stawki"
 
-    assert has_element?(view, "#billing-and-rents #rents.bg-brand-soft")
+    assert has_element?(view, "#billing-and-rents #rents")
     assert attribute(view, "#fill-rents-link", "href") == "/panel/stawki"
 
     {:ok, rents_view, _html} =
@@ -817,6 +983,11 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
 
     assert text(view, "#oferty h2") == "Wszystkie Twoje oferty"
+    assert has_element?(view, "#offers-card #offers-heading")
+    assert has_element?(view, "#offers-card #offers-filter")
+    assert has_element?(view, "#offers-card #export-offers")
+    assert has_element?(view, "#offers-card #offers-table")
+    assert text(view, "#offers-filter label[for='status']") == "Status"
 
     assert offer_rows(view) == [
              "Park A śląskie 46#{@nbsp}751#{@nbsp}m² 2#{@nbsp}380#{@nbsp}m² 4,50#{@nbsp}€/m² Dostępne od zaraz",
@@ -829,6 +1000,15 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert has_element?(view, "#offers-#{planned.id}")
     refute has_element?(view, "#offers-#{foreign.id}")
     assert attribute(view, "#export-offers", "href") == "/panel/oferty.csv"
+
+    assert texts(view, "#offers-table thead th") == [
+             "Nieruchomość",
+             "Województwo",
+             "Całkowita",
+             "Dostępne",
+             "Czynsz",
+             "Status"
+           ]
 
     assert texts(view, "#offers-filter option") == [
              "Wszystkie statusy",
@@ -860,6 +1040,40 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     assert_patch(view, "/panel")
     assert length(offer_ids(view)) == 2
+  end
+
+  test "the offers table shows 50 rows at a time and the button loads the rest; a status change returns it to the first page",
+       %{conn: conn} do
+    owner = owner_fixture()
+    offers = for index <- 1..52, do: property_fixture(%{owner: owner, name: name_at(index)})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert offer_ids(view) == offers |> Enum.take(50) |> Enum.map(&"offers-#{&1.id}")
+    assert text(view, "#show-more-offers") == "Pokaż kolejne 2"
+    assert text(view, "#show-more-offers-count") == "Pokazano 50 z 52"
+
+    view |> element("#show-more-offers") |> render_click()
+
+    assert offer_ids(view) == Enum.map(offers, &"offers-#{&1.id}")
+    refute has_element?(view, "#show-more-offers")
+
+    view |> form("#offers-filter", %{status: "available"}) |> render_change()
+
+    assert offer_ids(view) == offers |> Enum.take(50) |> Enum.map(&"offers-#{&1.id}")
+    assert text(view, "#show-more-offers-count") == "Pokazano 50 z 52"
+  end
+
+  test "a Unit block with a tenant names its status in a tooltip", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    leased = unit_fixture(%{property: property, status: :leased, tenant_name: "Najemca A"})
+    free = unit_fixture(%{property: property, status: :available})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert attribute(view, "#unit-#{leased.id}", "title") == "Wynajęte"
+    assert attribute(view, "#unit-#{free.id}", "title") == nil
   end
 
   test "opening the panel with a status in the address filters the offers, and an unknown one is ignored",
@@ -1019,7 +1233,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
   end
 
   @tag :tmp_dir
-  test "a card shows the main photo as a thumbnail, and none without photos", %{
+  test "a card shows the main photo as a thumbnail, and a placeholder tile without photos", %{
     conn: conn,
     tmp_dir: tmp_dir
   } do
@@ -1043,6 +1257,11 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     assert attribute(view, "#property-thumbnail-#{with_photos.id}", "height") == "60"
 
     refute has_element?(view, "#property-thumbnail-#{without_photos.id}")
+    assert has_element?(view, "#property-thumbnail-placeholder-#{without_photos.id}")
+    refute has_element?(view, "#property-thumbnail-placeholder-#{with_photos.id}")
+
+    assert attribute(view, "#property-thumbnail-placeholder-#{without_photos.id}", "aria-hidden") ==
+             "true"
   end
 
   test "beside the Properties the Owner sees the three newest matched requests with a link to all of them, and the top share of each demand group",
@@ -1127,10 +1346,17 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
              "mazowieckie",
              "5–10#{@nbsp}tys.#{@nbsp}m²",
              "Od zaraz",
-             "Chłodnia"
+             "Chłodnia",
+             "Ogrzewanie"
            ]
 
-    assert texts(view, "#demand-block [data-role='percent']") == ["40%", "60%", "60%", "40%"]
+    assert texts(view, "#demand-block [data-role='percent']") == [
+             "40%",
+             "60%",
+             "60%",
+             "40%",
+             "20%"
+           ]
 
     assert view
            |> render()
@@ -1138,14 +1364,15 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
            |> LazyHTML.query("#demand-block [data-role='row']")
            |> LazyHTML.attribute("id") ==
              [
-               "demand-block-voivodeship",
-               "demand-block-area",
-               "demand-block-move_in",
-               "demand-block-requirement"
+               "demand-block-voivodeship-1",
+               "demand-block-area-1",
+               "demand-block-move_in-1",
+               "demand-block-requirement-1",
+               "demand-block-requirement-2"
              ]
 
-    assert attribute(view, "#demand-block-area [aria-hidden]", "aria-hidden") == "true"
-    assert attribute(view, "#demand-block-area [data-role='bar']", "style") == "width: 60%"
+    assert attribute(view, "#demand-block-area-1 [aria-hidden]", "aria-hidden") == "true"
+    assert attribute(view, "#demand-block-area-1 [data-role='bar']", "style") == "width: 60%"
     assert text(view, "#demand-link") == "Zobacz popyt"
     assert attribute(view, "#demand-link", "href") == "/panel/popyt"
 
@@ -1202,8 +1429,8 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(~p"/panel")
 
-    assert text(view, "#demand-block-voivodeship [data-role='label']") == "dolnośląskie"
-    assert text(view, "#demand-block-voivodeship [data-role='percent']") == "17%"
+    assert text(view, "#demand-block-voivodeship-1 [data-role='label']") == "dolnośląskie"
+    assert text(view, "#demand-block-voivodeship-1 [data-role='percent']") == "17%"
   end
 
   test "without matched requests or demand in the last 30 days neither side block is shown", %{
@@ -1248,6 +1475,7 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
         panel_options()
       )
 
+    Oban.drain_queue(queue: :matching)
     space_request
   end
 
@@ -1258,11 +1486,15 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
         panel_options()
       )
 
+    Oban.drain_queue(queue: :matching)
+
     AwareRental.Inquiries.Inquiry
     |> Repo.get_by!(space_request_id: space_request.id, property_id: property.id)
     |> Ecto.Changeset.change(inserted_at: inserted_at)
     |> Repo.update!()
   end
+
+  defp name_at(index), do: "Park #{String.pad_leading(Integer.to_string(index), 3, "0")}"
 
   defp card_ids(view) do
     view
