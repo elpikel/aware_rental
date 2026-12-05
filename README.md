@@ -46,6 +46,7 @@ mix precommit                     # compile with warnings as errors, unlock unus
 ## Docs
 
 - [CONTEXT.md](CONTEXT.md): the domain language
+- [docs/user-stories.md](docs/user-stories.md): the first version as user stories
 - [ARCHITECTURE.md](ARCHITECTURE.md): how the app is built
 - [docs/adr/](docs/adr/): architecture decisions
 - [docs/MEMORY.md](docs/MEMORY.md): decision log
