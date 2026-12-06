@@ -39,6 +39,24 @@ defmodule AwareRentalWeb.SearchLive do
     landing_voivodeship = landing_voivodeship(socket.assigns.live_action, params)
     filter = search_filter(landing_voivodeship, params)
     change = filter_change(socket.assigns, filter)
+
+    if change == :same and selection_in_address?(socket.assigns.selected, params) do
+      # the address only caught up with a selection already shown (select_property patches it)
+      {:noreply, put_search_seo(socket, landing_voivodeship, params)}
+    else
+      apply_address(
+        socket,
+        %{landing: landing_voivodeship, filter: filter, change: change},
+        params
+      )
+    end
+  end
+
+  defp apply_address(
+         socket,
+         %{landing: landing_voivodeship, filter: filter, change: change},
+         params
+       ) do
     previous_selected = socket.assigns.selected
 
     socket =
@@ -49,18 +67,18 @@ defmodule AwareRentalWeb.SearchLive do
       |> assign(:total_count, Properties.count_properties(filter, %{}))
       |> assign_view_count()
 
-    placement = list_placement(socket.assigns, params["nieruchomosc"], change)
+    # A selection the address merely carries along through a filter change keeps its place rules
+    # (stays if it still matches, the list starts at the top); only a new one moves the list to it.
+    requested_id =
+      if selection_in_address?(previous_selected, params), do: nil, else: params["nieruchomosc"]
+
+    placement = list_placement(socket.assigns, requested_id, change)
 
     {:noreply,
      socket
      |> assign(:selected, placement.selected)
      |> show_window(placement.window_start)
-     |> SEO.put(
-       search_seo(
-         %{filter: filter, landing: landing_voivodeship, params: params},
-         socket.assigns.total_count
-       )
-     )
+     |> put_search_seo(landing_voivodeship, params)
      |> assign(:landing_voivodeship, landing_voivodeship)
      |> assign(:advanced_open, Filter.advanced?(filter))
      |> assign(:form, filter |> Filter.changeset(%{}) |> to_form())
@@ -88,8 +106,14 @@ defmodule AwareRentalWeb.SearchLive do
 
   def handle_event("select_property", params, socket) do
     case Properties.get_published_property(params["id"]) do
-      nil -> {:noreply, socket}
-      property -> {:noreply, select(socket, property, params["from"])}
+      nil ->
+        {:noreply, socket}
+
+      property ->
+        {:noreply,
+         socket
+         |> select(property, params["from"])
+         |> push_patch(to: search_path(socket.assigns.filter, property), replace: true)}
     end
   end
 
@@ -370,31 +394,6 @@ defmodule AwareRentalWeb.SearchLive do
                 <.icon name="hero-chevron-down" class="size-4" />
               </button>
             </div>
-
-            <nav
-              id="voivodeship-links"
-              aria-labelledby="voivodeship-links-heading"
-              class="shrink-0 border-t border-line px-4 py-5 sm:px-6"
-            >
-              <h2 id="voivodeship-links-heading" class="text-sm font-bold">
-                Magazyny według województwa
-              </h2>
-              <ul class="mt-2 grid grid-cols-2 gap-x-4 text-sm">
-                <li :for={voivodeship <- Voivodeships.all()}>
-                  <.link
-                    patch={landing_path(voivodeship.slug)}
-                    id={"voivodeship-link-#{voivodeship.slug}"}
-                    class={[
-                      "inline-flex min-h-11 items-center text-muted underline-offset-4 transition-colors duration-150",
-                      "hover:text-ink hover:underline",
-                      "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                    ]}
-                  >
-                    {voivodeship.name}
-                  </.link>
-                </li>
-              </ul>
-            </nav>
 
             <div
               id="space-request-banner"
@@ -704,14 +703,34 @@ defmodule AwareRentalWeb.SearchLive do
 
   defp map_area(_params), do: nil
 
+  # The selection rides along: handle_params keeps it only if it still matches the new filter.
   defp patch_to_filter(socket, %Filter{} = filter) do
-    push_patch(socket, to: search_path(filter))
+    push_patch(socket, to: search_path(filter, socket.assigns.selected))
   end
 
-  defp search_path(%Filter{} = filter) do
+  defp search_path(%Filter{} = filter, selected) do
+    selection = if selected, do: %{"nieruchomosc" => selected.id}, else: %{}
+
     if Filter.only_voivodeship?(filter),
-      do: landing_path(filter.voivodeship),
-      else: ~p"/?#{Filter.to_params(filter)}"
+      do:
+        "#{landing_path(filter.voivodeship)}?#{URI.encode_query(selection)}"
+        |> String.trim_trailing("?"),
+      else: ~p"/?#{Map.merge(Filter.to_params(filter), selection)}"
+  end
+
+  defp selection_in_address?(nil, _params), do: false
+
+  defp selection_in_address?(%Property{id: id}, params),
+    do: params["nieruchomosc"] == Integer.to_string(id)
+
+  defp put_search_seo(socket, landing_voivodeship, params) do
+    SEO.put(
+      socket,
+      search_seo(
+        %{filter: socket.assigns.filter, landing: landing_voivodeship, params: params},
+        socket.assigns.total_count
+      )
+    )
   end
 
   defp landing_path(voivodeship), do: ~p"/magazyny/#{Voivodeships.path_slug(voivodeship)}"
@@ -857,6 +876,8 @@ defmodule AwareRentalWeb.SearchLive do
         filter: filter,
         bounding_box: Properties.bounding_box(filter),
         selected: socket.assigns.selected,
+        selected_point:
+          socket.assigns.selected && map_point_with_card(socket, socket.assigns.selected),
         refit: change == :cleared
       })
     else

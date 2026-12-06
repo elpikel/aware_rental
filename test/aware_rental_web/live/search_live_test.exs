@@ -362,6 +362,46 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert card.status == "Dostępne od zaraz"
   end
 
+  test "selecting on the map or in the list puts the Property in the address, keeping the filters",
+       %{conn: conn} do
+    first = property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
+    second = property_fixture(%{name: "Beta Park", voivodeship: :mazowieckie})
+
+    {:ok, view, _html} = live(conn, ~p"/?woj=mazowieckie&sort=area")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => first.id, "from" => "map"})
+
+    assert_patch(view, "/?nieruchomosc=#{first.id}&sort=area&woj=mazowieckie")
+
+    view |> element("#select-properties-#{second.id}") |> render_click()
+
+    assert_patch(view, "/?nieruchomosc=#{second.id}&sort=area&woj=mazowieckie")
+    assert ids(view, "#properties > [data-selected]") == ["properties-#{second.id}"]
+  end
+
+  test "on a Voivodeship landing page the selection is added to the landing address", %{
+    conn: conn
+  } do
+    property = property_fixture(%{name: "Alfa Park", voivodeship: :pomorskie})
+
+    {:ok, view, _html} = live(conn, ~p"/magazyny/pomorskie")
+    view |> element("#select-properties-#{property.id}") |> render_click()
+
+    assert_patch(view, "/magazyny/pomorskie?nieruchomosc=#{property.id}")
+  end
+
+  test "an address with a selected Property sends the map that Property's card", %{conn: conn} do
+    property = property_fixture(%{name: "Alfa Park", voivodeship: :pomorskie})
+    property_id = property.id
+
+    {:ok, view, _html} = live(conn, ~p"/?nieruchomosc=#{property.id}")
+
+    assert_push_event(view, "points_changed", %{selected: %{id: ^property_id, card: card}})
+    assert card.path == "/nieruchomosci/#{property.id}-alfa-park"
+  end
+
   test "a map selection without an id, or with a malformed or unknown id, changes nothing and tells the map nothing",
        %{conn: conn} do
     first = property_fixture(%{name: "Alfa Park", voivodeship: :dolnoslaskie})
@@ -1056,51 +1096,14 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert_patch(view, "/")
   end
 
-  test "the Search links to the 16 Voivodeship landing pages below the list", %{conn: conn} do
+  test "below the list the Search shows the Space Request banner and no Voivodeship links",
+       %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/")
 
-    assert text(view, "#voivodeship-links-heading") == "Magazyny według województwa"
+    refute has_element?(view, "a[href^='/magazyny/']")
 
-    assert view
-           |> render()
-           |> LazyHTML.from_fragment()
-           |> LazyHTML.query("#voivodeship-links a")
-           |> LazyHTML.attribute("href") == [
-             "/magazyny/dolnoslaskie",
-             "/magazyny/kujawsko-pomorskie",
-             "/magazyny/lubelskie",
-             "/magazyny/lubuskie",
-             "/magazyny/lodzkie",
-             "/magazyny/malopolskie",
-             "/magazyny/mazowieckie",
-             "/magazyny/opolskie",
-             "/magazyny/podkarpackie",
-             "/magazyny/podlaskie",
-             "/magazyny/pomorskie",
-             "/magazyny/slaskie",
-             "/magazyny/swietokrzyskie",
-             "/magazyny/warminsko-mazurskie",
-             "/magazyny/wielkopolskie",
-             "/magazyny/zachodniopomorskie"
-           ]
-
-    assert ids(
-             view,
-             "#list-scroll > #properties, #list-scroll > #voivodeship-links, #list-scroll > #space-request-banner"
-           ) ==
-             ["properties", "voivodeship-links", "space-request-banner"]
-  end
-
-  test "a landing page link opens that Voivodeship's landing page", %{conn: conn} do
-    property_fixture(%{name: "Park Olsztyn", voivodeship: :warminsko_mazurskie})
-    property_fixture(%{name: "Park Gdańsk", voivodeship: :pomorskie})
-
-    {:ok, view, _html} = live(conn, ~p"/")
-
-    view |> element("#voivodeship-link-warminsko_mazurskie") |> render_click()
-
-    assert_patch(view, "/magazyny/warminsko-mazurskie")
-    assert listed_names(view) == ["Park Olsztyn"]
+    assert ids(view, "#list-scroll > #properties, #list-scroll > #space-request-banner") ==
+             ["properties", "space-request-banner"]
   end
 
   test "the page loads its script as a module, preloads the basic Latin and Polish-letters fonts and connects early to the map tiles",
@@ -1823,25 +1826,6 @@ defmodule AwareRentalWeb.SearchLiveTest do
     })
 
     assert_push_event(view, "filters_changed", %{})
-  end
-
-  test "opening the landing page you are on again takes the list back to its top and tells the map nothing",
-       %{conn: conn} do
-    properties = numbered_properties_fixture(120, %{voivodeship: :slaskie})
-
-    {:ok, view, _html} = live(conn, ~p"/magazyny/slaskie")
-    assert_push_event(view, "points_changed", %{})
-
-    view
-    |> element("#property-map")
-    |> render_hook("select_property", %{"id" => Enum.at(properties, 80).id, "from" => "map"})
-
-    view |> element("#voivodeship-link-slaskie") |> render_click()
-
-    assert row_ids(view) == properties |> Enum.take(50) |> Enum.map(&row_id/1)
-    assert_push_event(view, "filters_changed", %{})
-    refute_push_event(view, "list_reset", %{})
-    refute_push_event(view, "points_changed", %{})
   end
 
   test "Wyniki is announced politely and as a whole when it changes", %{conn: conn} do

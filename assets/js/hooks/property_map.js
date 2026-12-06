@@ -299,6 +299,9 @@ export const PropertyMap = {
     }
     if (newPoints || this.points.refit) this.fitTo(this.points.bbox, duration)
     this.drawSelected()
+    // a selection carried in the address (or kept through a filter change) gets its card too
+    if (!this.selected) this.card.remove()
+    else if (this.selected.card && this.selected.id !== this.cardId) this.showCard(this.selected)
   },
 
   fitTo(bbox, duration) {
