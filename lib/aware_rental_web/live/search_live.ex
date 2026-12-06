@@ -557,20 +557,20 @@ defmodule AwareRentalWeb.SearchLive do
       is_nil(position) ->
         socket
         |> mark_selected(property)
-        |> push_event("property_selected", map_point(property))
+        |> push_event("property_selected", map_point_with_card(socket, property))
 
       in_window?(assigns, position) ->
         socket
         |> mark_selected(property)
         |> reveal_row(property)
-        |> push_event("property_selected", map_point(property))
+        |> push_event("property_selected", map_point_with_card(socket, property))
 
       true ->
         socket
         |> assign(:selected, property)
         |> show_window(window_start_above(position))
         |> reveal_row(property)
-        |> push_event("property_selected", map_point(property))
+        |> push_event("property_selected", map_point_with_card(socket, property))
     end
   end
 
@@ -578,6 +578,20 @@ defmodule AwareRentalWeb.SearchLive do
     socket
     |> mark_selected(property)
     |> push_event("property_selected", map_point(property))
+  end
+
+  # A point clicked on the map gets a card over it: what the row says, and the way to the Property.
+  defp map_point_with_card(socket, %Property{} = property) do
+    property
+    |> map_point()
+    |> Map.put(:card, %{
+      photo: property.cover_photo && Storage.url(property.cover_photo.storage_key),
+      status: status_label(property.status),
+      location: "#{property.town} · #{Voivodeships.name(property.voivodeship)}",
+      total_area: "Całkowita: #{format_area(property.total_area_m2)}",
+      available_area: "Dostępne: #{format_area(property.available_area_m2)}",
+      path: property_path(property, search_params(socket.assigns.filter))
+    })
   end
 
   defp load_rows_after(%{assigns: assigns} = socket)

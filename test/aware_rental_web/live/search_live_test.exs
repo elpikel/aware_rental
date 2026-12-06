@@ -337,7 +337,28 @@ defmodule AwareRentalWeb.SearchLiveTest do
     |> element("#property-map")
     |> render_hook("select_property", %{"id" => second.id, "from" => "map"})
 
-    assert_push_event(view, "property_selected", %{id: ^second_id})
+    assert_push_event(view, "property_selected", %{id: ^second_id, card: card})
+
+    assert card == %{
+             photo: nil,
+             status: "Dostępne od zaraz",
+             location: "#{second.town} · śląskie",
+             total_area:
+               "Całkowita: #{AwareRentalWeb.PropertyComponents.format_area(second.total_area_m2)}",
+             available_area:
+               "Dostępne: #{AwareRentalWeb.PropertyComponents.format_area(second.available_area_m2)}",
+             path: "/nieruchomosci/#{second.id}-beta-park"
+           }
+  end
+
+  test "selecting a row sends the map no card", %{conn: conn} do
+    property = property_fixture(%{name: "Alfa Park", voivodeship: :dolnoslaskie})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    view |> element("#select-properties-#{property.id}") |> render_click()
+
+    assert_push_event(view, "property_selected", point)
+    refute Map.has_key?(point, :card)
   end
 
   test "a map selection without an id, or with a malformed or unknown id, changes nothing and tells the map nothing",

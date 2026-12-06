@@ -37,6 +37,41 @@ const toFeature = ({id, name, status, lat, lng}) => ({
 
 const toFeatureCollection = points => ({type: "FeatureCollection", features: points.map(toFeature)})
 
+const element = (tag, className, text) => {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text) node.textContent = text
+  return node
+}
+
+// The card over a point clicked on the map. Built node by node: every text is the server's data.
+const cardElement = ({name, status, card}) => {
+  const root = element("div", "property-card")
+  if (card.photo) {
+    const photo = element("img", "property-card-photo")
+    photo.src = card.photo
+    photo.alt = ""
+    root.append(photo)
+  }
+  const body = element("div", "property-card-body")
+  const link = element("a", "property-card-link", "Zobacz szczegóły")
+  link.id = "map-card-link"
+  link.href = card.path
+  link.dataset.phxLink = "redirect"
+  link.dataset.phxLinkState = "push"
+  const statusPill = element("span", "property-card-status", card.status)
+  statusPill.dataset.status = status
+  body.append(
+    statusPill,
+    element("p", "property-card-name", name),
+    element("p", "property-card-location", card.location),
+    element("p", "property-card-facts", `${card.total_area} · ${card.available_area}`),
+    link,
+  )
+  root.append(body)
+  return root
+}
+
 const selectedCollection = point => (point ? toFeatureCollection([point]) : EMPTY_COLLECTION)
 
 const sourceKey = ({url, points}) => url ?? JSON.stringify(points ?? [])
@@ -186,6 +221,15 @@ export const PropertyMap = {
     })
     this.map.addControl(new maplibregl.NavigationControl({showCompass: false}), "top-right")
     this.popup = new maplibregl.Popup({closeButton: false, closeOnClick: false, offset: 12})
+    this.card = new maplibregl.Popup({
+      closeButton: true,
+      closeOnClick: true,
+      offset: 16,
+      maxWidth: "280px",
+      className: "property-card-popup",
+    })
+    this.cardId = null
+    this.card.on("close", () => (this.cardId = null))
 
     this.map.on("load", () => this.onLoad())
   },
@@ -245,6 +289,7 @@ export const PropertyMap = {
       clearTimeout(this.pointsRetryTimer)
       this.pointsRetries = 0
       this.unhover()
+      this.card.remove()
       this.loadPoints()
     }
     if (newPoints || this.points.refit) this.fitTo(this.points.bbox, duration)
@@ -267,7 +312,17 @@ export const PropertyMap = {
     if (!this.loaded) return
 
     this.drawSelected()
+    this.showCard(point)
     if (!restoring) this.revealSelected()
+  },
+
+  showCard(point) {
+    this.card.remove()
+    // if (!point.card) return
+
+    this.popup.remove()
+    this.card.setLngLat([point.lng, point.lat]).setDOMContent(cardElement(point)).addTo(this.map)
+    this.cardId = point.id
   },
 
   drawSelected() {
@@ -341,6 +396,7 @@ export const PropertyMap = {
     this.hoveredId = feature.id
     this.setHover(feature.id, true)
     if (this.selectable) this.setPointer(true)
+    if (feature.id === this.cardId) return this.popup.remove()
     this.popup.setLngLat(feature.geometry.coordinates).setText(feature.properties.name).addTo(this.map)
   },
 
