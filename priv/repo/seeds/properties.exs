@@ -20,6 +20,7 @@
     latitude: 52.17,
     longitude: 20.81,
     smallest_unit_m2: 1000,
+    property_type: :big_box,
     address: "ul. Żytnia 67, Pruszków",
     office_area_m2: 173,
     clear_height_m: 10,

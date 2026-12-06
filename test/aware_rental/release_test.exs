@@ -18,7 +18,7 @@ defmodule AwareRental.ReleaseTest do
     output = capture_io(fn -> Release.seed_example_properties() end)
 
     assert output ==
-             "Dodano 64 przykładowych nieruchomości i #{example_photo_count()} zdjęć; pozostałe już istniały (example Properties added: 64, photos: #{example_photo_count()}; the rest already existed).\n"
+             "Dodano 64 przykładowych nieruchomości i #{example_photo_count()} zdjęć, uzupełniono dane 63; pozostałe już istniały (example Properties added: 64, photos: #{example_photo_count()}, details filled in: 63; the rest already existed).\n"
 
     assert Repo.aggregate(Property, :count) == 64
     assert Repo.aggregate(Owner, :count) == 13
@@ -82,6 +82,47 @@ defmodule AwareRental.ReleaseTest do
     assert Repo.aggregate(Photo, :count) == example_photo_count()
   end
 
+  test "seeding example Properties in a release gives every example its details" do
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    incomplete =
+      Property
+      |> Repo.all()
+      |> Enum.filter(fn property ->
+        Enum.any?(
+          [:address, :headline, :description, :clear_height_m, :column_grid, :floor_load_t_m2] ++
+            [
+              :fire_protection,
+              :loading,
+              :lighting,
+              :office_fit_out,
+              :intended_use,
+              :property_type
+            ],
+          &is_nil(Map.fetch!(property, &1))
+        ) or property.distances == []
+      end)
+
+    assert Enum.map(incomplete, & &1.name) == []
+  end
+
+  test "seeding example Properties in a release again fills only the details that are empty" do
+    capture_io(fn -> Release.seed_example_properties() end)
+    edited = Repo.get_by!(Property, name: "Exeter Park Wrocław")
+
+    edited
+    |> Ecto.Changeset.change(address: "ul. Własna 1, Wrocław", headline: nil, distances: [])
+    |> Repo.update!()
+
+    output = capture_io(fn -> Release.seed_example_properties() end)
+
+    assert output =~ "details filled in: 1;"
+    filled = Repo.get!(Property, edited.id)
+    assert filled.address == "ul. Własna 1, Wrocław"
+    assert filled.headline == edited.headline
+    assert length(filled.distances) == length(edited.distances)
+  end
+
   test "seeding example Properties in a release again brings back photos whose files were lost" do
     capture_io(fn -> Release.seed_example_properties() end)
     uploads_dir = Application.fetch_env!(:aware_rental, :uploads_dir)
@@ -92,7 +133,7 @@ defmodule AwareRental.ReleaseTest do
     output = capture_io(fn -> Release.seed_example_properties() end)
 
     assert output ==
-             "Dodano 0 przykładowych nieruchomości i 2 zdjęć; pozostałe już istniały (example Properties added: 0, photos: 2; the rest already existed).\n"
+             "Dodano 0 przykładowych nieruchomości i 2 zdjęć, uzupełniono dane 0; pozostałe już istniały (example Properties added: 0, photos: 2, details filled in: 0; the rest already existed).\n"
 
     restored = Repo.preload(lost, :photos, force: true).photos
     assert length(restored) == 2
@@ -107,7 +148,7 @@ defmodule AwareRental.ReleaseTest do
     output = capture_io(fn -> Release.seed_example_properties() end)
 
     assert output ==
-             "Dodano 0 przykładowych nieruchomości i 0 zdjęć; pozostałe już istniały (example Properties added: 0, photos: 0; the rest already existed).\n"
+             "Dodano 0 przykładowych nieruchomości i 0 zdjęć, uzupełniono dane 0; pozostałe już istniały (example Properties added: 0, photos: 0, details filled in: 0; the rest already existed).\n"
 
     assert Repo.aggregate(Property, :count) == 64
     assert Repo.aggregate(Photo, :count) == example_photo_count()

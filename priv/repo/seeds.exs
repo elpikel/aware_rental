@@ -23,6 +23,7 @@ alias AwareRental.SpaceRequests
 alias AwareRental.SpaceRequests.SpaceRequest
 
 ExampleProperties.load()
+ExampleProperties.fill_details()
 
 # A demo sign-in to the Owner panel, for local development only. Never create it in production.
 demo_email = "panel@awarerental.example"

@@ -53,11 +53,13 @@ defmodule AwareRental.Release do
 
     created = ExampleProperties.load()
     :ok = ExampleProperties.set_dates()
+    filled = ExampleProperties.fill_details()
     photos = ExampleProperties.attach_photos()
 
     IO.puts(
-      "Dodano #{created} przykładowych nieruchomości i #{photos} zdjęć; pozostałe już istniały " <>
-        "(example Properties added: #{created}, photos: #{photos}; the rest already existed)."
+      "Dodano #{created} przykładowych nieruchomości i #{photos} zdjęć, uzupełniono dane #{filled}; " <>
+        "pozostałe już istniały (example Properties added: #{created}, photos: #{photos}, " <>
+        "details filled in: #{filled}; the rest already existed)."
     )
   end
 

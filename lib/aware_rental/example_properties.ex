@@ -1,14 +1,15 @@
 defmodule AwareRental.ExampleProperties do
   @moduledoc """
   The example Owners, Properties and Units of `priv/repo/seeds/properties.exs`, with the
-  availability and completion dates of `priv/repo/seeds/conversations.exs` and the photos of
-  `priv/repo/seeds/photos.exs` (files in `priv/repo/seeds/photos/`).
+  availability and completion dates of `priv/repo/seeds/conversations.exs`, the details of
+  `priv/repo/seeds/details.exs` and the photos of `priv/repo/seeds/photos.exs` (files in
+  `priv/repo/seeds/photos/`).
 
   Used by `priv/repo/seeds.exs` in development and by `AwareRental.Release.seed_example_properties/0`
   in a release. It creates no user, Inquiry or Space Request and sends no email. Loading twice adds
   nothing: an Owner is found by name, a Property by Owner and name, Units are added only to a
-  Property that has none, photos only to a Property that has none, and a date is set only where
-  none is stored.
+  Property that has none, photos only to a Property that has none, and a date or a detail is set
+  only where none is stored.
   """
   import Ecto.Query
 
@@ -22,6 +23,7 @@ defmodule AwareRental.ExampleProperties do
   alias AwareRental.Storage
 
   @default_completion_months_ahead 12
+  @detail_notes [:source, :from_park_page]
 
   @doc """
   Creates the missing example Owners, Properties and Units. Returns how many Properties it created.
@@ -59,6 +61,40 @@ defmodule AwareRental.ExampleProperties do
 
     :ok
   end
+
+  @doc """
+  Fills the details (address, description, distances, technical data and so on) of the example
+  Properties, each field only where the Property has nothing stored, so nothing an Owner typed is
+  replaced. Returns how many Properties it changed.
+  """
+  def fill_details do
+    details_by_name = read_examples("details.exs")
+    owner_by_name = "properties.exs" |> read_examples() |> Map.new(&{&1.name, &1.owner})
+
+    Property
+    |> from(as: :property)
+    |> where([property: property], property.name in ^Map.keys(details_by_name))
+    |> order_by([property: property], asc: property.id)
+    |> preload([:owner, :units])
+    |> Repo.all()
+    |> Enum.filter(&(&1.owner.name == owner_by_name[&1.name]))
+    |> Enum.count(&fill_blank_fields(&1, Map.fetch!(details_by_name, &1.name)))
+  end
+
+  defp fill_blank_fields(%Property{} = property, details) do
+    attrs =
+      details
+      |> Map.drop(@detail_notes)
+      |> Map.filter(fn {field, _value} -> property |> Map.fetch!(field) |> blank?() end)
+
+    if attrs != %{} do
+      {:ok, _property} = property |> Property.changeset(attrs) |> Repo.update()
+    end
+
+    attrs != %{}
+  end
+
+  defp blank?(value), do: value in [nil, "", [], false]
 
   @doc """
   Gives each example Property without photos the photos listed for it. Returns how many photos it

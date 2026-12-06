@@ -371,7 +371,7 @@ defmodule AwareRental.SeedsTest do
     assert property.latitude == 52.17
     assert property.longitude == 20.81
     assert property.smallest_unit_m2 == 2380
-    assert property.property_type == nil
+    assert property.property_type == :big_box
     assert property.completion_date == nil
     assert Decimal.equal?(property.clear_height_m, "10")
     assert property.cold_storage == false
@@ -395,7 +395,7 @@ defmodule AwareRental.SeedsTest do
     assert property.availability_confirmed_on == Date.add(Date.utc_today(), -7)
   end
 
-  test "seeding marks the two small-Unit examples with their type" do
+  test "seeding marks the small-Unit examples with their type" do
     Code.eval_file(@seeds_path)
 
     names =
@@ -406,7 +406,7 @@ defmodule AwareRental.SeedsTest do
       |> select([property: property], property.name)
       |> Repo.all()
 
-    assert names == ["Multipark Gdańsk", "SPACEPLUS Warsaw"]
+    assert names == ["Multipark Gdańsk", "Panattoni Park Kalisz", "SPACEPLUS Warsaw"]
   end
 
   test "seeding gives example Properties without a named Owner the placeholder Owner" do
@@ -436,7 +436,7 @@ defmodule AwareRental.SeedsTest do
            }
   end
 
-  test "seeding gives five example Properties their distances, Pruszków VI the four of the design" do
+  test "seeding gives every example Property its distances, Pruszków VI the four of the design" do
     Code.eval_file(@seeds_path)
 
     pruszkow =
@@ -452,7 +452,7 @@ defmodule AwareRental.SeedsTest do
              {"Kolej", "Stacja w pobliżu"}
            ]
 
-    assert Property |> Repo.all() |> Enum.count(&(&1.distances != [])) == 5
+    assert Property |> Repo.all() |> Enum.count(&(&1.distances != [])) == 64
   end
 
   test "seeding gives Pruszków VI the design's headline, buildings adding up to its total, fit-out and intended use" do

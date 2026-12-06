@@ -104,7 +104,7 @@ flowchart LR
 | `lib/aware_rental/release.ex`, `rel/overlays/bin/` | Release tasks (`migrate/0`, `rollback/2`, `approve_owner/1`, `seed_example_properties/0`) and the release scripts `server`, `migrate`, `approve_owner`, `seed_example_properties` |
 | `priv/repo/migrations/` | Migrations; generate with `mix ecto.gen.migration` |
 | `priv/repo/seeds.exs`, `priv/repo/seeds/` | Example data for dev and test only |
-| `lib/aware_rental/example_properties.ex` | Loads the example Owners, Properties, Units, their dates and their photos (`photos.exs`, files in `photos/`) from `priv/repo/seeds/`; used by the seeds and by `bin/seed_example_properties` |
+| `lib/aware_rental/example_properties.ex` | Loads the example Owners, Properties, Units, their dates, their details (`details.exs`, written only where a field is empty) and their photos (`photos.exs`, files in `photos/`) from `priv/repo/seeds/`; used by the seeds and by `bin/seed_example_properties` |
 | `assets/` | `js/app.js`, `js/hooks/`, `css/app.css`, `css/tokens.css`, `vendor/` |
 | `test/` | Mirrors `lib/`; fixtures in `test/support/fixtures/`; conventions in `.claude/project.md` |
 | `docs/` | ADRs (`adr/`), API docs for Owners' systems (`api/`), decision log, user stories |
