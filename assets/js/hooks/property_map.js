@@ -223,7 +223,9 @@ export const PropertyMap = {
     this.popup = new maplibregl.Popup({closeButton: false, closeOnClick: false, offset: 12})
     this.card = new maplibregl.Popup({
       closeButton: true,
-      closeOnClick: true,
+      // closed by hand in onMapClick: MapLibre's own close also fired on a click on the point it
+      // belongs to, so the card blinked out and back in when the server confirmed the selection
+      closeOnClick: false,
       // focusing the close button on open drew a focus ring around it on every click
       focusAfterOpen: false,
       offset: 16,
@@ -262,9 +264,13 @@ export const PropertyMap = {
     this.map.on("mouseenter", CLUSTERS_LAYER_ID, () => this.setPointer(true))
     this.map.on("mouseleave", CLUSTERS_LAYER_ID, () => this.setPointer(false))
     this.map.on("click", CLUSTERS_LAYER_ID, event => this.expandCluster(event.features[0]))
+    this.map.on("click", event => this.onMapClick(event))
     if (this.selectable) {
       this.map.on("click", POINTS_LAYER_ID, event => {
-        this.pushEvent("select_property", {id: event.features[0].properties.id, from: "map"})
+        const id = event.features[0].properties.id
+        // its card is already open: nothing to select again
+        if (id === this.cardId && this.card.isOpen()) return
+        this.pushEvent("select_property", {id, from: "map"})
       })
     }
     if (this.reportsMoves) {
@@ -324,7 +330,15 @@ export const PropertyMap = {
     if (!restoring) this.revealSelected()
   },
 
+  // A click on empty map closes the card; a click on a point or a bubble is handled by its layer.
+  onMapClick(event) {
+    const hits = this.map.queryRenderedFeatures(event.point, {layers: [POINTS_LAYER_ID, CLUSTERS_LAYER_ID]})
+    if (hits.length === 0) this.card.remove()
+  },
+
   showCard(point) {
+    // the same Property again (its dot or row clicked twice): keep the open card, don't redraw it
+    if (point.id === this.cardId && this.card.isOpen()) return
     this.card.remove()
     // if (!point.card) return
 
