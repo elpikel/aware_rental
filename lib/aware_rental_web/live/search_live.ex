@@ -130,15 +130,23 @@ defmodule AwareRentalWeb.SearchLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash} current_scope={@current_scope} current={:search}>
-      <div class="flex flex-1 flex-col bg-ground text-ink lg:min-h-0 lg:flex-row">
-        <aside class="flex flex-col border-line bg-white lg:min-h-0 lg:w-[440px] lg:shrink-0 lg:border-r">
-          <div id="list-scroll" class="flex flex-1 flex-col lg:min-h-0 lg:overflow-y-auto">
+      <%!-- Below lg the sidebar's boxes dissolve (contents) so the page reads filters, map, list --%>
+      <div
+        id="search-layout"
+        class="flex flex-1 flex-col bg-white text-ink lg:min-h-0 lg:flex-row lg:bg-ground"
+      >
+        <aside class="flex flex-col border-line bg-white max-lg:contents lg:min-h-0 lg:w-[440px] lg:shrink-0 lg:border-r">
+          <div
+            id="list-scroll"
+            class="flex flex-1 flex-col max-lg:contents lg:min-h-0 lg:overflow-y-auto"
+          >
             <header
               id="filter-bar"
               phx-hook="FilterBar"
               data-scroller-id="list-scroll"
+              data-list-top-id="search-layout"
               class={[
-                "z-10 grid shrink-0 gap-x-3 gap-y-4 border-b border-line bg-ground",
+                "z-10 grid shrink-0 gap-x-3 gap-y-4 border-b border-line bg-ground max-lg:order-[-2]",
                 "px-4 pt-5 pb-4 sm:px-6 sm:pt-6 motion-safe:transition-shadow motion-safe:duration-150"
               ]}
             >
@@ -409,7 +417,7 @@ defmodule AwareRentalWeb.SearchLive do
         <section
           id="map-panel"
           aria-label="Mapa"
-          class="bg-hatched relative min-h-[60vh] flex-1 lg:min-h-0"
+          class="bg-hatched relative h-[45vh] shrink-0 max-lg:order-[-1] lg:h-auto lg:min-h-0 lg:flex-1"
         >
           <div class="absolute inset-0">
             <div
@@ -577,10 +585,11 @@ defmodule AwareRentalWeb.SearchLive do
   defp select(socket, %Property{} = property, _from_row) do
     socket
     |> mark_selected(property)
-    |> push_event("property_selected", map_point(property))
+    |> push_event("property_selected", map_point_with_card(socket, property))
   end
 
-  # A point clicked on the map gets a card over it: what the row says, and the way to the Property.
+  # A Property selected on the map or in the list gets a card over its point: what the row says, and
+  # the way to the Property.
   defp map_point_with_card(socket, %Property{} = property) do
     property
     |> map_point()

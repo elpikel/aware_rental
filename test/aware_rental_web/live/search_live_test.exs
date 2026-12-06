@@ -351,14 +351,15 @@ defmodule AwareRentalWeb.SearchLiveTest do
            }
   end
 
-  test "selecting a row sends the map no card", %{conn: conn} do
+  test "selecting a row sends the map the same card as a point clicked on the map", %{conn: conn} do
     property = property_fixture(%{name: "Alfa Park", voivodeship: :dolnoslaskie})
 
     {:ok, view, _html} = live(conn, ~p"/")
     view |> element("#select-properties-#{property.id}") |> render_click()
 
-    assert_push_event(view, "property_selected", point)
-    refute Map.has_key?(point, :card)
+    assert_push_event(view, "property_selected", %{card: card})
+    assert card.path == "/nieruchomosci/#{property.id}-alfa-park"
+    assert card.status == "Dostępne od zaraz"
   end
 
   test "a map selection without an id, or with a malformed or unknown id, changes nothing and tells the map nothing",

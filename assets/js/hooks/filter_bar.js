@@ -8,13 +8,17 @@
 const TOGGLE_SELECTOR = "#toggle-filters"
 const MIN_SCROLLED_DEPTH = 8
 const CLOSE_OPENED_PANEL_AFTER = 48
+const WIDE_LAYOUT = window.matchMedia("(min-width: 64rem)")
 
 export const FilterBar = {
   mounted() {
     this.scroller = document.getElementById(this.el.dataset.scrollerId)
-    this.listTop = this.scroller || this.el.parentElement || this.el
+    // Below lg the list box is display: contents (no box to measure), so the layout's top stands in.
+    this.listTop =
+      document.getElementById(this.el.dataset.listTopId) || this.scroller || this.el.parentElement || this.el
     this.scrolled = false
-    this.openAtTop = true
+    // Below lg the map comes right after the filters, so they start folded and the map shows at once.
+    this.openAtTop = WIDE_LAYOUT.matches
     this.openedWhileScrolledAt = null
     this.fullHeight = this.el.offsetHeight
     this.frame = null
@@ -40,13 +44,16 @@ export const FilterBar = {
     window.addEventListener("resize", this.onScroll, {passive: true})
     this.resizeObserver.observe(this.el)
     this.handleEvent("filters_changed", () => {
-      if (this.openedWhileScrolled()) this.openAtTop = true
+      if (this.openedWhileScrolled()) this.openAtTop = WIDE_LAYOUT.matches
       this.scrollListToTop()
     })
     this.handleEvent("list_reset", () => {
       if (this.scroller) this.scroller.scrollTop = 0
     })
+    // Below lg the map sits above the list in the page's own scroll: jumping to the row would carry the
+    // map, and the card on it, off screen, so the row is marked but the page stays put.
     this.handleEvent("reveal_row", ({id}) => {
+      if (!WIDE_LAYOUT.matches) return
       document.getElementById(id)?.scrollIntoView({block: "center", behavior: "instant"})
     })
     this.handleEvent("focus_element", ({id}) => document.getElementById(id)?.focus())

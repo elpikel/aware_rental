@@ -224,12 +224,17 @@ export const PropertyMap = {
     this.card = new maplibregl.Popup({
       closeButton: true,
       closeOnClick: true,
+      // focusing the close button on open drew a focus ring around it on every click
+      focusAfterOpen: false,
       offset: 16,
       maxWidth: "280px",
       className: "property-card-popup",
     })
     this.cardId = null
-    this.card.on("close", () => (this.cardId = null))
+    this.card.on("close", () => {
+      this.cardId = null
+      this.setSelectedLabelVisible(true)
+    })
 
     this.map.on("load", () => this.onLoad())
   },
@@ -323,6 +328,14 @@ export const PropertyMap = {
     this.popup.remove()
     this.card.setLngLat([point.lng, point.lat]).setDOMContent(cardElement(point)).addTo(this.map)
     this.cardId = point.id
+    this.setSelectedLabelVisible(false)
+  },
+
+  // The card names the Property, so the name under the selected point shows only without a card.
+  setSelectedLabelVisible(visible) {
+    // the card also closes while the map is being removed, when its layers are already gone
+    if (this.removed || !this.map.getLayer(SELECTED_LABEL_LAYER_ID)) return
+    this.map.setLayoutProperty(SELECTED_LABEL_LAYER_ID, "visibility", visible ? "visible" : "none")
   },
 
   drawSelected() {
