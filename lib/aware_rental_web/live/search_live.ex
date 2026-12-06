@@ -288,8 +288,10 @@ defmodule AwareRentalWeb.SearchLive do
             <div
               id="properties"
               phx-update="stream"
-              phx-viewport-top={@window_start > 0 && "load_previous"}
-              phx-viewport-bottom="load_more"
+              phx-viewport-top={loads_previous_on_scroll?(@window_start, @loaded) && "load_previous"}
+              phx-viewport-bottom={
+                loads_more_on_scroll?(@window_start, @loaded, @view_count) && "load_more"
+              }
               class="shrink-0"
             >
               <div
@@ -297,7 +299,7 @@ defmodule AwareRentalWeb.SearchLive do
                 id={dom_id}
                 data-selected={selected?(property, @selected)}
                 class={[
-                  "flex border-b border-line transition-colors duration-150",
+                  "relative flex border-b border-line transition-colors duration-150",
                   if(selected?(property, @selected),
                     do: "bg-brand-soft/60 shadow-[inset_3px_0_0_var(--color-brand)]",
                     else: "hover:bg-ground"
@@ -321,11 +323,15 @@ defmodule AwareRentalWeb.SearchLive do
                   navigate={property_path(property, search_params(@filter))}
                   id={"view-" <> dom_id}
                   aria-label={"Zobacz nieruchomość: " <> property.name}
-                  class={[
-                    "flex w-12 shrink-0 items-center justify-center text-muted transition-colors duration-150",
-                    "hover:bg-brand-soft hover:text-ink",
-                    "focus-visible:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
-                  ]}
+                  class={
+                    [
+                      "flex w-12 shrink-0 items-center justify-center text-muted transition-colors duration-150",
+                      # below lg the map is under the list, so the whole row opens the Property
+                      "max-lg:after:absolute max-lg:after:inset-0 max-lg:after:content-['']",
+                      "hover:bg-brand-soft hover:text-ink",
+                      "focus-visible:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand"
+                    ]
+                  }
                 >
                   <.icon name="hero-chevron-right" class="size-5" />
                 </.link>
@@ -531,6 +537,15 @@ defmodule AwareRentalWeb.SearchLive do
     last = Measures.whole_number(window_start + loaded)
     "Pokazano #{first}–#{last} z #{Measures.whole_number(view_count)}"
   end
+
+  # Without rows left to load, or past the automatic limit, the list must not ask for more on
+  # every scroll to its end: the request would do nothing and the browser would pull the last
+  # row back into view, away from the links below the list.
+  defp loads_more_on_scroll?(window_start, loaded, view_count),
+    do: window_start + loaded < view_count and loaded < @automatic_load_limit
+
+  defp loads_previous_on_scroll?(window_start, loaded),
+    do: window_start > 0 and loaded < @automatic_load_limit
 
   defp next_page_size(window_start, loaded, view_count),
     do: min(@page_size, view_count - window_start - loaded)

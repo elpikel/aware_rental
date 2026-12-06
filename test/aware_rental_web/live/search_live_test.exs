@@ -1306,10 +1306,48 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert attribute(view, "#properties", "phx-viewport-bottom") == "load_more"
 
     view |> element("#properties") |> render_hook("load_more", %{})
-    view |> element("#properties") |> render_hook("load_more", %{})
+    # a request already on its way when the list stopped asking
+    render_hook(view, "load_more", %{})
 
     assert row_ids(view) == Enum.map(properties, &row_id/1)
     refute has_element?(view, "#load-more")
+  end
+
+  test "a list that fits on the first page never asks for more at its end", %{conn: conn} do
+    numbered_properties_fixture(40, %{})
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert attribute(view, "#properties", "phx-viewport-bottom") == nil
+  end
+
+  test "once every row is loaded, reaching the end of the list asks for nothing", %{conn: conn} do
+    numbered_properties_fixture(60, %{})
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view |> element("#properties") |> render_hook("load_more", %{})
+
+    assert attribute(view, "#properties", "phx-viewport-bottom") == nil
+  end
+
+  test "past the automatic limit, reaching the end or the top of the list asks for nothing until the list changes",
+       %{conn: conn} do
+    properties = numbered_properties_fixture(310, %{})
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    for _request <- 1..3, do: view |> element("#properties") |> render_hook("load_more", %{})
+
+    assert attribute(view, "#properties", "phx-viewport-bottom") == nil
+    assert has_element?(view, "#load-more")
+
+    render_hook(view, "select_property", %{"id" => Enum.at(properties, 299).id, "from" => "map"})
+
+    assert attribute(view, "#properties", "phx-viewport-top") == "load_previous"
+
+    for _request <- 1..4, do: view |> element("#properties") |> render_hook("load_previous", %{})
+
+    assert attribute(view, "#properties", "phx-viewport-top") == nil
+    assert has_element?(view, "#load-previous")
   end
 
   test "three load requests in a row append each page exactly once", %{conn: conn} do
@@ -1507,7 +1545,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert row_ids(view) == Enum.map(properties, &row_id/1)
     refute has_element?(view, "#load-previous")
 
-    view |> element("#properties") |> render_hook("load_previous", %{})
+    # a request already on its way when the list stopped asking
+    render_hook(view, "load_previous", %{})
 
     assert row_ids(view) == Enum.map(properties, &row_id/1)
   end
@@ -1835,7 +1874,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert row_ids(view) == properties |> Enum.take(200) |> Enum.map(&row_id/1)
     assert text(view, "#loaded-count") == "Pokazano 200 z 310"
 
-    view |> element("#properties") |> render_hook("load_more", %{})
+    # a request already on its way when the list stopped asking
+    render_hook(view, "load_more", %{})
 
     assert length(row_ids(view)) == 200
     assert text(view, "#load-more") == "Pokaż kolejne 50"
@@ -1873,7 +1913,8 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     assert row_ids(view) == properties |> Enum.slice(90..309) |> Enum.map(&row_id/1)
 
-    view |> element("#properties") |> render_hook("load_previous", %{})
+    # a request already on its way when the list stopped asking
+    render_hook(view, "load_previous", %{})
 
     assert row_ids(view) == properties |> Enum.slice(90..309) |> Enum.map(&row_id/1)
 
