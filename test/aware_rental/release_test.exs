@@ -82,6 +82,24 @@ defmodule AwareRental.ReleaseTest do
     assert Repo.aggregate(Photo, :count) == example_photo_count()
   end
 
+  test "seeding example Properties in a release again brings back photos whose files were lost" do
+    capture_io(fn -> Release.seed_example_properties() end)
+    uploads_dir = Application.fetch_env!(:aware_rental, :uploads_dir)
+    lost = Property |> Repo.get_by!(name: "Panattoni Park Stargard") |> Repo.preload(:photos)
+    kept = Property |> Repo.get_by!(name: "Panattoni Park Tychy") |> Repo.preload(:photos)
+    for photo <- lost.photos, do: File.rm!(Path.join(uploads_dir, photo.storage_key))
+
+    output = capture_io(fn -> Release.seed_example_properties() end)
+
+    assert output ==
+             "Dodano 0 przykładowych nieruchomości i 2 zdjęć; pozostałe już istniały (example Properties added: 0, photos: 2; the rest already existed).\n"
+
+    restored = Repo.preload(lost, :photos, force: true).photos
+    assert length(restored) == 2
+    assert Enum.all?(restored, &File.exists?(Path.join(uploads_dir, &1.storage_key)))
+    assert Repo.preload(kept, :photos, force: true).photos == kept.photos
+  end
+
   test "seeding example Properties in a release a second time adds nothing and says so" do
     capture_io(fn -> Release.seed_example_properties() end)
     unit_ids = Unit |> Repo.all() |> Enum.map(& &1.id) |> Enum.sort()

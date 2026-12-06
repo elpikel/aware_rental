@@ -20,6 +20,13 @@ defmodule AwareRental.Storage do
     end
   end
 
+  def exists?(key) do
+    case destination(key) do
+      {:ok, destination} -> File.regular?(destination)
+      {:error, :invalid_key} -> false
+    end
+  end
+
   def url(key), do: @url_prefix <> key
 
   defp destination(key) when is_binary(key) do

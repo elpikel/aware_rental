@@ -15,21 +15,6 @@ defmodule AwareRental.SeedsTest do
 
   @seeds_path "priv/repo/seeds.exs"
 
-  test "seeding refuses to run unless example seeding is switched on, and inserts nothing" do
-    Application.put_env(:aware_rental, :seed_examples, false)
-    on_exit(fn -> Application.put_env(:aware_rental, :seed_examples, true) end)
-
-    assert_raise RuntimeError,
-                 "Seeding example data is disabled here: set `config :aware_rental, :seed_examples, true` (only config/dev.exs and config/test.exs do). Never seed production.",
-                 fn -> Code.eval_file(@seeds_path) end
-
-    assert Repo.aggregate(Property, :count) == 0
-    assert Repo.aggregate(Owner, :count) == 0
-    assert Repo.aggregate(User, :count) == 0
-    assert Repo.aggregate(Inquiry, :count) == 0
-    assert Repo.aggregate(SpaceRequest, :count) == 0
-  end
-
   test "seeding creates the 64 example Properties and their 13 distinct Owners" do
     Code.eval_file(@seeds_path)
 

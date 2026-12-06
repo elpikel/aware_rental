@@ -15,9 +15,11 @@ defmodule AwareRental.ExampleProperties do
   alias AwareRental.Accounts.Scope
   alias AwareRental.Owners.Owner
   alias AwareRental.Properties
+  alias AwareRental.Properties.Photo
   alias AwareRental.Properties.Property
   alias AwareRental.Properties.Unit
   alias AwareRental.Repo
+  alias AwareRental.Storage
 
   @default_completion_months_ahead 12
 
@@ -61,6 +63,9 @@ defmodule AwareRental.ExampleProperties do
   @doc """
   Gives each example Property without photos the photos listed for it. Returns how many photos it
   added.
+
+  A stored photo whose file is gone (uploads lost with a container that had no persistent volume)
+  is forgotten first, so a Property left with no photo that way gets its photos back.
   """
   def attach_photos do
     photos_by_name = read_examples("photos.exs")
@@ -72,9 +77,25 @@ defmodule AwareRental.ExampleProperties do
     |> order_by([property: property], asc: property.id)
     |> preload([:owner, :photos])
     |> Repo.all()
-    |> Enum.filter(&(&1.photos == [] and &1.owner.name == owner_by_name[&1.name]))
+    |> Enum.filter(&(&1.owner.name == owner_by_name[&1.name]))
+    |> Enum.map(&forget_photos_without_file/1)
+    |> Enum.filter(&(&1.photos == []))
     |> Enum.map(&add_photos(&1, Map.fetch!(photos_by_name, &1.name)))
     |> Enum.sum()
+  end
+
+  defp forget_photos_without_file(%Property{photos: photos} = property) do
+    {kept, lost} = Enum.split_with(photos, &Storage.exists?(&1.storage_key))
+    lost_ids = Enum.map(lost, & &1.id)
+
+    if lost_ids != [] do
+      Photo
+      |> from(as: :photo)
+      |> where([photo: photo], photo.id in ^lost_ids)
+      |> Repo.delete_all()
+    end
+
+    %{property | photos: kept}
   end
 
   defp add_photos(%Property{} = property, photos) do
