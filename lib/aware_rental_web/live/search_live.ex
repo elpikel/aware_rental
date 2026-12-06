@@ -82,6 +82,7 @@ defmodule AwareRentalWeb.SearchLive do
      |> assign(:landing_voivodeship, landing_voivodeship)
      |> assign(:advanced_open, Filter.advanced?(filter))
      |> assign(:form, filter |> Filter.changeset(%{}) |> to_form())
+     |> assign(:sort_form, to_form(%{"sort" => to_string(filter.sort)}, as: :list_sort))
      |> tell_map_points_changed(change, previous_selected)
      |> tell_list_window_reset(change, placement.revealed)
      |> reveal_row(placement.revealed)}
@@ -102,6 +103,15 @@ defmodule AwareRentalWeb.SearchLive do
      |> assign(:clearing?, true)
      |> assign(:selected, nil)
      |> push_patch(to: ~p"/")}
+  end
+
+  def handle_event("sort", %{"list_sort" => %{"sort" => sort}}, socket) do
+    filter =
+      socket.assigns.filter
+      |> Filter.changeset(%{"sort" => sort})
+      |> Ecto.Changeset.apply_changes()
+
+    {:noreply, patch_to_filter(socket, filter)}
   end
 
   def handle_event("select_property", params, socket) do
@@ -287,12 +297,39 @@ defmodule AwareRentalWeb.SearchLive do
                   </div>
                 </div>
 
-                <.results_count total_count={@total_count} view_count={@view_count} />
+                <.results_count view_count={@view_count} />
                 <div id="sort-field" class="w-44 self-end sm:w-60">
                   <.select_field field={@form[:sort]} label="Sortowanie" options={sort_options()} />
                 </div>
               </.form>
             </header>
+
+            <%!-- Below lg the map sits between the filter bar and the list, and sorting orders only the
+                 list, so the count and the sort select head the list instead of the bar --%>
+            <div
+              id="list-header"
+              class="flex items-center justify-between gap-3 border-b border-line px-4 py-3 sm:px-6 lg:hidden"
+            >
+              <.results_count
+                id="list-results-count"
+                live={false}
+                view_count={@view_count}
+                class="min-w-0 truncate text-sm font-semibold text-muted"
+              />
+              <.form
+                for={@sort_form}
+                id="list-sort"
+                phx-change="sort"
+                class="w-40 shrink-0 sm:w-52"
+              >
+                <.select_field
+                  field={@sort_form[:sort]}
+                  label="Sortowanie"
+                  label_hidden
+                  options={sort_options()}
+                />
+              </.form>
+            </div>
 
             <p :if={@view_count == 0} id="properties-empty" class="px-6 py-8 text-sm text-muted">
               {empty_message(@filter, @total_count)}
@@ -416,7 +453,7 @@ defmodule AwareRentalWeb.SearchLive do
         <section
           id="map-panel"
           aria-label="Mapa"
-          class="bg-hatched relative h-[45vh] shrink-0 max-lg:order-[-1] lg:h-auto lg:min-h-0 lg:flex-1"
+          class="bg-hatched relative h-[62svh] shrink-0 max-lg:order-[-1] lg:h-auto lg:min-h-0 lg:flex-1"
         >
           <div class="absolute inset-0">
             <div
@@ -521,18 +558,23 @@ defmodule AwareRentalWeb.SearchLive do
     """
   end
 
-  attr :total_count, :integer, required: true
+  attr :id, :string, default: "results-count"
+  attr :live, :boolean, default: true, doc: "announces changes; only one copy on the page does"
+
+  attr :class, :string,
+    default: "self-end truncate pb-3 text-sm font-semibold whitespace-nowrap text-muted"
+
   attr :view_count, :integer, required: true
 
   defp results_count(assigns) do
     ~H"""
     <span
-      id="results-count"
-      aria-live="polite"
-      aria-atomic="true"
-      class="self-end truncate pb-3 text-sm font-semibold whitespace-nowrap text-muted"
+      id={@id}
+      aria-live={@live && "polite"}
+      aria-atomic={@live && "true"}
+      class={@class}
       phx-no-format
-    ><%= if @view_count < @total_count do %><span data-role="results-label">Wyniki: </span>{Measures.whole_number(@view_count)}<span data-role="results-on-map"> na mapie</span><span data-role="results-bracket"> (</span><span data-role="results-total">z {Measures.whole_number(@total_count)}</span><span data-role="results-bracket">)</span><% else %>Wyniki: {Measures.whole_number(@total_count)}<% end %></span>
+    >Wyniki: {Measures.whole_number(@view_count)}</span>
     """
   end
 

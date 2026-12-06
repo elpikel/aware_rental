@@ -362,6 +362,22 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert card.status == "Dostępne od zaraz"
   end
 
+  test "the sort select heading the list orders the list and keeps the filters", %{conn: conn} do
+    property_fixture(%{name: "Mały Park", voivodeship: :mazowieckie, total_area_m2: 5_000})
+    property_fixture(%{name: "Duży Park", voivodeship: :mazowieckie, total_area_m2: 90_000})
+
+    {:ok, view, _html} = live(conn, ~p"/?woj=mazowieckie")
+
+    assert has_element?(view, "#list-header #list-results-count")
+    refute has_element?(view, "#list-results-count[aria-live]")
+
+    view |> form("#list-sort", list_sort: %{sort: "area"}) |> render_change()
+
+    assert_patch(view, "/?sort=area&woj=mazowieckie")
+    assert has_element?(view, "#list_sort_sort option[value='area'][selected]")
+    assert has_element?(view, "#filter_sort option[value='area'][selected]")
+  end
+
   test "selecting on the map or in the list puts the Property in the address, keeping the filters",
        %{conn: conn} do
     first = property_fixture(%{name: "Alfa Park", voivodeship: :mazowieckie})
@@ -1421,7 +1437,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
 
     assert row_ids(view) == [row_id(warsaw), row_id(praga)]
-    assert results_count(view) == "Wyniki: 2 na mapie (z 3)"
+    assert results_count(view) == "Wyniki: 2"
     assert_push_event(view, "list_reset", %{})
     refute_push_event(view, "points_changed", %{})
   end
@@ -1433,7 +1449,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     {:ok, view, _html} = live(conn, ~p"/")
     view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
-    assert results_count(view) == "Wyniki: 1 na mapie (z 3)"
+    assert results_count(view) == "Wyniki: 1"
 
     view |> form("#filters", filter: %{voivodeship: "mazowieckie"}) |> render_change()
 
@@ -1448,7 +1464,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
 
     view |> element("#property-map") |> render_hook("map_moved", warsaw_area())
 
-    assert results_count(view) == "Wyniki: 0 na mapie (z 1)"
+    assert results_count(view) == "Wyniki: 0"
 
     assert text(view, "#properties-empty") ==
              "Na tym obszarze mapy nie ma nieruchomości. Przesuń lub oddal mapę."
@@ -1756,7 +1772,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     view |> form("#filters", filter: %{sort: "rent"}) |> render_change()
 
     assert_patch(view, "/?sort=rent")
-    assert results_count(view) == "Wyniki: 2 na mapie (z 3)"
+    assert results_count(view) == "Wyniki: 2"
     assert row_ids(view) == [row_id(with_rent), row_id(without_rent)]
     assert_push_event(view, "filters_changed", %{})
     refute_push_event(view, "points_changed", %{})

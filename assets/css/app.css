@@ -204,29 +204,24 @@
   grid-template-areas:
     "heading heading toggle"
     "panel panel panel"
-    "count count count"
-    "sort sort sort";
+    "count sort sort";
 }
 
 #filter-bar #sort-field { justify-self: end; }
 
-/* At the top of the list the count has a line of its own, so the longer text of a list narrowed by the
-   map never runs under the sort select; the sort label sits beside its select to keep the header short. */
-#filter-bar:not([data-scrolled]) #results-count { padding-bottom: 0; }
-#filter-bar:not([data-scrolled]) #sort-field { width: 100%; }
+/* The count and the sort select share one row; the select's "Sortowanie" label is for screen readers
+   only (the select reads "Dopasowanie", "Czynsz" and so on). The count truncates before it ever runs
+   under the select. */
+#filter-bar #results-count { align-self: center; padding-bottom: 0; }
+#filter-bar:not([data-scrolled]) #sort-field { width: 13rem; }
 
-#filter-bar:not([data-scrolled]) #sort-field > div {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-#filter-bar:not([data-scrolled]) #sort-field label { margin-bottom: 0; }
-
-#filter-bar:not([data-scrolled]) #sort-field label + span {
-  width: 15rem;
-  max-width: 65%;
+#filter-bar #sort-field label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 #filter-bar #search-heading { grid-area: heading; }
@@ -249,8 +244,7 @@
 #filter-bar[data-enhanced]:not([data-panel-open]):not([data-scrolled]) {
   grid-template-areas:
     "heading heading toggle"
-    "count count count"
-    "sort sort sort";
+    "count sort sort";
 }
 
 #filter-bar[data-enhanced]:not([data-panel-open]):not([data-scrolled]) #toggle-filters-show-label,
@@ -278,17 +272,6 @@
   align-self: center;
   justify-self: end;
   padding-bottom: 0;
-}
-
-/* In the slim bar a list narrowed by the map reads "37 z 5 000". */
-#filter-bar[data-scrolled] #results-count [data-role="results-label"],
-#filter-bar[data-scrolled] #results-count [data-role="results-on-map"],
-#filter-bar[data-scrolled] #results-count [data-role="results-bracket"] {
-  display: none;
-}
-
-#filter-bar[data-scrolled] #results-count [data-role="results-total"] {
-  margin-left: 0.25em;
 }
 
 #filter-bar[data-scrolled] #sort-field {
@@ -320,6 +303,38 @@
 @media (min-width: 40rem) {
   #filter-bar[data-scrolled] #sort-field { width: 12rem; }
   #filter-bar[data-scrolled] #filters-panel { margin-inline: 1.5rem; }
+}
+
+/* Below lg the map follows the filter bar and the count and sort select head the list (#list-header),
+   so at the top the bar is just the heading and the folded filters button. The count stays here for
+   screen readers only (it is the live one); scrolled, the slim bar still reads "56 z 64". */
+@media (max-width: 63.999rem) {
+  #filter-bar #sort-field { display: none; }
+
+  #filter-bar[data-enhanced]:not([data-scrolled]) {
+    grid-template-areas: "heading toggle";
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.75rem;
+    padding-top: 1rem;
+    padding-bottom: 0.75rem;
+  }
+
+  #filter-bar[data-enhanced][data-panel-open]:not([data-scrolled]) {
+    grid-template-areas:
+      "heading toggle"
+      "panel panel";
+  }
+
+  #filter-bar[data-enhanced]:not([data-scrolled]) #search-heading { font-size: 1rem; }
+
+  #filter-bar[data-enhanced]:not([data-scrolled]) #results-count {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* From lg up the list scrolls below the 4rem site header */
