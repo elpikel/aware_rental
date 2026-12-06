@@ -37,7 +37,11 @@ const liveSocket = new LiveSocket("/live", Socket, {
 
 // Show progress bar on live navigation and form submits
 topbar.config({barColors: {0: "#29d"}, shadowColor: "rgba(0, 0, 0, .3)"})
-window.addEventListener("phx:page-loading-start", _info => topbar.show(300))
+// The first join (and a rejoin after the connection dropped) happens over a page that is already
+// drawn from the server, so the bar only shows for navigation, never for connecting.
+window.addEventListener("phx:page-loading-start", ({detail}) => {
+  if (detail?.kind !== "initial") topbar.show(300)
+})
 window.addEventListener("phx:page-loading-stop", _info => topbar.hide())
 
 // connect if there are any LiveViews on the page
