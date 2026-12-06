@@ -15,6 +15,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   alias AwareRental.Properties.Property
   alias AwareRental.SpaceRequests.SpaceRequest
   alias AwareRentalWeb.InquiryFilters
+  alias AwareRentalWeb.Paging
 
   @page_size 50
 
@@ -52,12 +53,17 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   def handle_event("filter", _params, socket), do: {:noreply, socket}
 
   def handle_event("load_more", _params, socket) do
-    rows = list_rows(socket.assigns, MapSet.size(socket.assigns.loaded_inquiry_ids))
+    page = fetch_page(socket.assigns, socket.assigns.last_loaded_inquiry)
 
     {:noreply,
      socket
-     |> update(:loaded_inquiry_ids, &MapSet.union(&1, MapSet.new(rows, fn row -> row.id end)))
-     |> stream(:inquiries, rows)}
+     |> update(
+       :loaded_inquiry_ids,
+       &MapSet.union(&1, MapSet.new(page.rows, fn row -> row.id end))
+     )
+     |> assign_page_end(page)
+     |> assign(:focus_inquiry_id, if(page.more?, do: nil, else: first_id(page.rows)))
+     |> stream(:inquiries, page.rows)}
   end
 
   def handle_event("set_status", %{"inquiry" => %{"status" => status}}, socket) do
@@ -168,7 +174,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
                 class="sm:w-72"
               />
             </.form>
-            <p id="inquiries-count" class="text-sm text-muted sm:ml-auto">
+            <p id="inquiries-count" aria-live="polite" class="text-sm text-muted sm:ml-auto">
               Wyniki: {@inquiry_count}
             </p>
           </div>
@@ -187,6 +193,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
                   <.link
                     id={"inquiry-link-#{inquiry.id}"}
                     patch={inquiries_path(@filters, inquiry.id)}
+                    phx-mounted={@focus_inquiry_id == inquiry.id && JS.focus()}
                     aria-current={@selected && @selected.id == inquiry.id && "true"}
                     class={[
                       "flex items-center justify-between gap-3 px-4 py-3.5",
@@ -214,6 +221,7 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
                 loaded={MapSet.size(@loaded_inquiry_ids)}
                 total={@inquiry_count}
                 page_size={@page_size}
+                more={@more_inquiries?}
               />
             </div>
 
@@ -426,6 +434,10 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
   defp show_inquiries(%{assigns: %{filters: filters}} = socket, filters, previously_selected) do
     socket =
       socket
+      |> assign(
+        :first_inquiry_id,
+        socket.assigns |> fetch_rows(%{limit: 1, after: nil}) |> first_id()
+      )
       |> assign_count()
       |> assign_selected()
 
@@ -436,22 +448,34 @@ defmodule AwareRentalWeb.Panel.InquiriesLive do
 
   defp show_inquiries(socket, filters, _previously_selected) do
     socket = assign(socket, :filters, filters)
-    rows = list_rows(socket.assigns, 0)
+    page = fetch_page(socket.assigns, nil)
 
     socket
     |> assign(:filter_form, filter_form(filters))
-    |> assign(:loaded_inquiry_ids, MapSet.new(rows, & &1.id))
-    |> assign(:first_inquiry_id, first_id(rows))
+    |> assign(:loaded_inquiry_ids, MapSet.new(page.rows, & &1.id))
+    |> assign(:first_inquiry_id, first_id(page.rows))
+    |> assign(:focus_inquiry_id, nil)
+    |> assign(:last_loaded_inquiry, nil)
+    |> assign_page_end(page)
     |> assign_count()
     |> assign_selected()
-    |> stream(:inquiries, rows, reset: true)
+    |> stream(:inquiries, page.rows, reset: true)
   end
 
-  defp list_rows(assigns, offset) do
-    Inquiries.list_owner_inquiries(assigns.current_scope, assigns.filters, %{
-      limit: @page_size,
-      offset: offset
-    })
+  defp fetch_page(assigns, last_row) do
+    assigns
+    |> fetch_rows(%{limit: @page_size + 1, after: last_row})
+    |> Paging.split(@page_size)
+  end
+
+  defp fetch_rows(assigns, page) do
+    Inquiries.list_owner_inquiries(assigns.current_scope, assigns.filters, page)
+  end
+
+  defp assign_page_end(socket, %{rows: rows, more?: more?}) do
+    socket
+    |> assign(:more_inquiries?, more?)
+    |> update(:last_loaded_inquiry, &(List.last(rows) || &1))
   end
 
   defp assign_count(socket) do

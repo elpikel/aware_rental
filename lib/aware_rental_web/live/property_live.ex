@@ -122,28 +122,10 @@ defmodule AwareRentalWeb.PropertyLive do
               {@property.summary}
             </p>
 
-            <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+            <div class="mt-8">
               <.button_link id="contact-cta" href="#kontakt" class="min-h-14 px-7 text-base">
                 Napisz do właściciela <.icon name="hero-arrow-down" class="size-4" />
               </.button_link>
-              <.button_link
-                :if={@gallery_photos != []}
-                id="photos-cta"
-                href="#zdjecia"
-                variant={:inverse}
-                class="min-h-14 px-7 text-base"
-              >
-                <.icon name="hero-photo" class="size-5" /> Zobacz zdjęcia
-              </.button_link>
-              <.action_button
-                :if={@gallery_photos == [] and @property.photos != []}
-                id="photos-cta"
-                phx-click={open_photo(0)}
-                variant={:inverse}
-                class="min-h-14 px-7 text-base"
-              >
-                <.icon name="hero-photo" class="size-5" /> Zobacz zdjęcia
-              </.action_button>
             </div>
           </div>
 
@@ -234,10 +216,9 @@ defmodule AwareRentalWeb.PropertyLive do
 
             <section
               :if={@gallery_photos != []}
-              id="zdjecia"
               aria-labelledby="photos-heading"
               class={[
-                "min-w-0 scroll-mt-6",
+                "min-w-0",
                 !(@property.headline || @property.description) && "lg:col-start-2"
               ]}
             >

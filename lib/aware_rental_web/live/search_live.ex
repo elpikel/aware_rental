@@ -10,7 +10,9 @@ defmodule AwareRentalWeb.SearchLive do
   alias AwareRental.Properties
   alias AwareRental.Properties.Filter
   alias AwareRental.Properties.MapArea
+  alias AwareRental.Properties.Photo
   alias AwareRental.Properties.Property
+  alias AwareRental.Storage
   alias AwareRental.Voivodeships
   alias AwareRentalWeb.SEO
 
@@ -452,14 +454,19 @@ defmodule AwareRentalWeb.SearchLive do
 
   defp property_details(assigns) do
     ~H"""
-    <span class="block font-bold" data-role="name">{@property.name}</span>
-    <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span class="text-sm text-muted" data-role="location">
-        {@property.town} · {Voivodeships.name(@property.voivodeship)}
+    <span class="flex items-start gap-4" data-role="heading">
+      <.thumbnail photo={@property.cover_photo} />
+      <span class="min-w-0 flex-1">
+        <span class="block font-bold" data-role="name">{@property.name}</span>
+        <span class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span class="text-sm text-muted" data-role="location">
+            {@property.town} · {Voivodeships.name(@property.voivodeship)}
+          </span>
+          <.status_pill status={@property.status} />
+        </span>
       </span>
-      <.status_pill status={@property.status} />
     </span>
-    <span class="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm" data-role="facts">
+    <span class="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm" data-role="facts">
       <span data-role="total-area">Całkowita: {format_area(@property.total_area_m2)}</span>
       <span data-role="available-area">
         Dostępne: {format_area(@property.available_area_m2)}
@@ -471,6 +478,33 @@ defmodule AwareRentalWeb.SearchLive do
         Czynsz: {Measures.with_unit(Measures.money(@property.base_rent_eur_m2), "€/m²")}
       </span>
     </span>
+    """
+  end
+
+  attr :photo, Photo, default: nil
+
+  defp thumbnail(%{photo: nil} = assigns) do
+    ~H"""
+    <span
+      aria-hidden="true"
+      data-role="thumbnail-placeholder"
+      class="bg-hatched h-14 w-19 shrink-0 rounded-lg ring-1 ring-line"
+    ></span>
+    """
+  end
+
+  defp thumbnail(assigns) do
+    ~H"""
+    <img
+      src={Storage.url(@photo.storage_key)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      width="76"
+      height="56"
+      data-role="thumbnail"
+      class="h-14 w-19 shrink-0 rounded-lg object-cover"
+    />
     """
   end
 

@@ -31,6 +31,7 @@ defmodule AwareRental.Properties do
     |> limit(^limit)
     |> offset(^offset)
     |> Repo.all()
+    |> with_cover_photo()
   end
 
   def count_properties(%Filter{} = filter, %{} = options) do
@@ -109,8 +110,11 @@ defmodule AwareRental.Properties do
 
   def get_published_property(id) do
     case stored_id(id) do
-      {:ok, property_id} -> property_id |> published_property_query() |> Repo.one()
-      :error -> nil
+      {:ok, property_id} ->
+        property_id |> published_property_query() |> Repo.one() |> with_cover_photo()
+
+      :error ->
+        nil
     end
   end
 
@@ -142,12 +146,12 @@ defmodule AwareRental.Properties do
     |> Repo.all()
   end
 
-  def list_owner_properties(%Scope{} = scope, %{limit: limit, offset: offset})
-      when is_integer(limit) and limit > 0 and is_integer(offset) and offset >= 0 do
+  def list_owner_properties(%Scope{} = scope, %{limit: limit, except_ids: except_ids})
+      when is_integer(limit) and limit > 0 and is_list(except_ids) do
     scope
     |> owner_properties_units_first_query()
+    |> where_id_not_in(except_ids)
     |> limit(^limit)
-    |> offset(^offset)
     |> preload([:units, :photos])
     |> Repo.all()
   end
@@ -173,13 +177,12 @@ defmodule AwareRental.Properties do
     |> Repo.all()
   end
 
-  def list_owner_offers(%Scope{} = scope, status, %{limit: limit, offset: offset})
-      when is_atom(status) and is_integer(limit) and limit > 0 and is_integer(offset) and
-             offset >= 0 do
+  def list_owner_offers(%Scope{} = scope, status, %{limit: limit, except_ids: except_ids})
+      when is_atom(status) and is_integer(limit) and limit > 0 and is_list(except_ids) do
     scope
     |> owner_offers_query(status)
+    |> where_id_not_in(except_ids)
     |> limit(^limit)
-    |> offset(^offset)
     |> Repo.all()
   end
 
@@ -467,6 +470,11 @@ defmodule AwareRental.Properties do
     )
   end
 
+  defp where_id_not_in(query, []), do: query
+
+  defp where_id_not_in(query, ids),
+    do: where(query, [property: property], property.id not in ^ids)
+
   defp owner_offers_query(%Scope{} = scope, status) do
     scope
     |> owner_properties_by_name_query()
@@ -520,6 +528,26 @@ defmodule AwareRental.Properties do
       {:ok, stored_id} when stored_id in @bigint_range -> {:ok, stored_id}
       _not_a_stored_id -> :error
     end
+  end
+
+  defp with_cover_photo(nil), do: nil
+
+  defp with_cover_photo(%Property{} = property),
+    do: [property] |> with_cover_photo() |> hd()
+
+  defp with_cover_photo([]), do: []
+
+  defp with_cover_photo(properties) when is_list(properties) do
+    first_photos =
+      Photo
+      |> from(as: :photo)
+      |> where([photo: photo], photo.property_id in ^Enum.map(properties, & &1.id))
+      |> distinct([photo: photo], asc: photo.property_id)
+      |> order_by([photo: photo], asc: photo.position, asc: photo.id)
+      |> Repo.all()
+      |> Map.new(&{&1.property_id, &1})
+
+    Enum.map(properties, &%{&1 | cover_photo: Map.get(first_photos, &1.id)})
   end
 
   defp published_property_query(property_id) do

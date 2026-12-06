@@ -19,7 +19,6 @@ defmodule AwareRental.Inquiries do
   alias AwareRental.Workers.DeliverInquiryEmail
 
   @bigint_range -9_223_372_036_854_775_808..9_223_372_036_854_775_807
-  @export_batch_size 500
   @visit_proposal "Proponujemy wizytę na miejscu. Prosimy o dogodny termin."
 
   def prefilled_inquiry(%Property{} = property, %Filter{} = search) do
@@ -111,12 +110,12 @@ defmodule AwareRental.Inquiries do
     }
   end
 
-  def list_owner_inquiries(%Scope{} = scope, filters, %{limit: limit, offset: offset})
-      when is_integer(limit) and limit > 0 and is_integer(offset) and offset >= 0 do
+  def list_owner_inquiries(%Scope{} = scope, filters, %{limit: limit, after: after_row})
+      when is_integer(limit) and limit > 0 do
     scope
     |> ordered_owner_inquiries_query(filters)
+    |> where_older_than(after_row)
     |> limit(^limit)
-    |> offset(^offset)
     |> preload([property: property], property: property)
     |> preload(:space_request)
     |> Repo.all()
@@ -127,20 +126,6 @@ defmodule AwareRental.Inquiries do
     |> filtered_owner_inquiries_query(filters)
     |> select([inquiry: inquiry], count(inquiry.id))
     |> Repo.one!()
-  end
-
-  def reduce_owner_inquiry_batches(%Scope{} = scope, filters, accumulator, reducer)
-      when is_function(reducer, 2) do
-    Repo.transact(fn ->
-      batches =
-        scope
-        |> ordered_owner_inquiries_query(filters)
-        |> select([inquiry: inquiry, property: property], %{inquiry | property: property})
-        |> Repo.stream(max_rows: @export_batch_size)
-        |> Stream.chunk_every(@export_batch_size)
-
-      {:ok, Enum.reduce_while(batches, accumulator, reducer)}
-    end)
   end
 
   def get_owner_inquiry!(%Scope{} = scope, inquiry_id) do
@@ -172,10 +157,11 @@ defmodule AwareRental.Inquiries do
     scope
     |> owner_matched_requests_query(options)
     |> order_by([inquiry: inquiry], desc: inquiry.inserted_at, desc: inquiry.id)
+    |> where_older_than(options[:after])
     |> limit_to(options[:limit])
-    |> offset_by(options[:offset])
     |> select([inquiry: inquiry, property: property, space_request: space_request], %{
       inquiry_id: inquiry.id,
+      inserted_at: inquiry.inserted_at,
       property_name: property.name,
       space_request: struct(space_request, ^SpaceRequest.parameter_fields())
     })
@@ -264,12 +250,34 @@ defmodule AwareRental.Inquiries do
   defp limit_to(query, nil), do: query
   defp limit_to(query, count) when is_integer(count) and count > 0, do: limit(query, ^count)
 
-  defp offset_by(query, nil), do: query
-  defp offset_by(query, count) when is_integer(count) and count >= 0, do: offset(query, ^count)
+  defp where_older_than(query, nil), do: query
+
+  defp where_older_than(query, last_row) do
+    %{inserted_at: inserted_at, id: id} = ordering_key(last_row)
+
+    where(
+      query,
+      [inquiry: inquiry],
+      fragment(
+        "(?, ?) < (?, ?)",
+        inquiry.inserted_at,
+        inquiry.id,
+        type(^inserted_at, :utc_datetime),
+        type(^id, :id)
+      )
+    )
+  end
+
+  defp ordering_key(%Inquiry{inserted_at: inserted_at, id: id}),
+    do: %{inserted_at: inserted_at, id: id}
+
+  defp ordering_key(%{inquiry_id: id, inserted_at: inserted_at}),
+    do: %{inserted_at: inserted_at, id: id}
 
   defp matched_request_summary(%{space_request: %SpaceRequest{} = space_request} = match) do
     %{
       inquiry_id: match.inquiry_id,
+      inserted_at: match.inserted_at,
       property_name: match.property_name,
       area_min_m2: space_request.area_min_m2,
       voivodeship: space_request.voivodeship,

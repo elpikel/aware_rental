@@ -426,10 +426,15 @@ defmodule AwareRentalWeb.Panel.DemandLiveTest do
     assert text(view, "#show-more-matched-requests") == "Pokaż kolejne 1"
     assert text(view, "#show-more-matched-requests-count") == "Pokazano 50 z 51"
 
+    assert attribute(view, "#matched-request-#{hd(requests).id}-reply", "phx-mounted") == nil
+
     view |> element("#show-more-matched-requests") |> render_click()
 
     assert ids(view, "#matched-requests-list > li[id^='matched-request-']") ==
              Enum.map(requests, &"matched-request-#{&1.id}")
+
+    assert attribute(view, "#matched-request-#{List.last(requests).id}-reply", "phx-mounted") ==
+             Phoenix.json_library().encode!([["focus", %{}]])
 
     refute has_element?(view, "#show-more-matched-requests")
   end

@@ -922,28 +922,15 @@ defmodule AwareRental.InquiriesTest do
 
     expected_order = [newest.id | created |> Enum.map(& &1.id) |> Enum.sort(:desc)]
 
-    first = Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, offset: 0})
-    rest = Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, offset: 4})
+    first = Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, after: nil})
+
+    rest =
+      Inquiries.list_owner_inquiries(scope, no_filters(), %{limit: 4, after: List.last(first)})
 
     assert Enum.map(first ++ rest, & &1.id) == expected_order
     assert length(rest) == 2
     assert Inquiries.count_owner_inquiries(scope, no_filters()) == 6
     assert Inquiries.count_owner_inquiries(scope, %{no_filters() | status: :closed}) == 0
-  end
-
-  test "the Owner's Inquiries come in batches with their Property, all matches and no other Owner's" do
-    %{scope: scope, owner: owner} = owner_with_scope()
-    property = PropertiesFixtures.property_fixture(%{owner: owner, name: "Park Łódź"})
-    older = inquiry_at(property, ~U[2026-12-01 10:00:00Z])
-    newer = inquiry_at(property, ~U[2026-12-03 10:00:00Z])
-    inquiry_at(PropertiesFixtures.property_fixture(), ~U[2026-12-04 10:00:00Z])
-
-    assert {:ok, batches} =
-             Inquiries.reduce_owner_inquiry_batches(scope, no_filters(), [], fn batch, seen ->
-               {:cont, seen ++ Enum.map(batch, &{&1.id, &1.property.name})}
-             end)
-
-    assert batches == [{newer.id, "Park Łódź"}, {older.id, "Park Łódź"}]
   end
 
   test "the Owner's Inquiries are filtered by status, Property and source, alone and combined" do
@@ -1364,6 +1351,7 @@ defmodule AwareRental.InquiriesTest do
     assert Inquiries.list_owner_matched_requests(scope, %{}) == [
              %{
                inquiry_id: newer.id,
+               inserted_at: ~U[2026-12-03 10:00:00Z],
                property_name: "Park Łódź",
                area_min_m2: 3_000,
                voivodeship: nil,
@@ -1372,6 +1360,7 @@ defmodule AwareRental.InquiriesTest do
              },
              %{
                inquiry_id: older.id,
+               inserted_at: ~U[2026-12-01 10:00:00Z],
                property_name: "Park Łódź",
                area_min_m2: 10_000,
                voivodeship: nil,
@@ -1433,14 +1422,11 @@ defmodule AwareRental.InquiriesTest do
     middle = matched_inquiry_at(property, %{}, ~U[2026-12-02 10:00:00Z])
     oldest = matched_inquiry_at(property, %{}, ~U[2026-12-01 10:00:00Z])
 
-    page = fn offset ->
-      scope
-      |> Inquiries.list_owner_matched_requests(%{limit: 2, offset: offset})
-      |> Enum.map(& &1.inquiry_id)
-    end
+    first = Inquiries.list_owner_matched_requests(scope, %{limit: 2})
+    rest = Inquiries.list_owner_matched_requests(scope, %{limit: 2, after: List.last(first)})
 
-    assert page.(0) == [newest.id, middle.id]
-    assert page.(2) == [oldest.id]
+    assert Enum.map(first, & &1.inquiry_id) == [newest.id, middle.id]
+    assert Enum.map(rest, & &1.inquiry_id) == [oldest.id]
     assert Inquiries.count_owner_matched_requests(scope, %{}) == 3
   end
 
@@ -1515,7 +1501,7 @@ defmodule AwareRental.InquiriesTest do
 
   defp no_filters, do: %{status: nil, property_id: nil, kind: nil}
 
-  defp first_page, do: %{limit: 50, offset: 0}
+  defp first_page, do: %{limit: 50, after: nil}
 
   defp inquiry_at(property, inserted_at) do
     property

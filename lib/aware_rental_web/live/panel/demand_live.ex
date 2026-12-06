@@ -9,6 +9,7 @@ defmodule AwareRentalWeb.Panel.DemandLive do
   alias AwareRental.Inquiries
   alias AwareRental.SpaceRequests
   alias AwareRental.Voivodeships
+  alias AwareRentalWeb.Paging
 
   @matched_requests_page_size 50
 
@@ -50,13 +51,17 @@ defmodule AwareRentalWeb.Panel.DemandLive do
   def handle_event("filter", _params, socket), do: {:noreply, socket}
 
   def handle_event("show_more_matched_requests", _params, socket) do
-    matched_requests =
-      matched_requests_page(socket.assigns, socket.assigns.matched_requests_loaded)
+    page = matched_requests_page(socket.assigns, socket.assigns.last_matched_request)
 
     {:noreply,
      socket
-     |> update(:matched_requests_loaded, &(&1 + length(matched_requests)))
-     |> stream(:matched_requests, matched_requests)}
+     |> update(:matched_requests_loaded, &(&1 + length(page.rows)))
+     |> assign_matched_requests_end(page)
+     |> assign(
+       :focus_matched_request_id,
+       if(page.more?, do: nil, else: first_inquiry_id(page.rows))
+     )
+     |> stream(:matched_requests, page.rows)}
   end
 
   @impl true
@@ -167,6 +172,7 @@ defmodule AwareRentalWeb.Panel.DemandLive do
                 :for={{dom_id, request} <- @streams.matched_requests}
                 id={dom_id}
                 request={request}
+                focus={@focus_matched_request_id == request.inquiry_id}
               />
             </ul>
             <.load_more
@@ -175,6 +181,7 @@ defmodule AwareRentalWeb.Panel.DemandLive do
               loaded={@matched_requests_loaded}
               total={@matched_request_count}
               page_size={@matched_requests_page_size}
+              more={@more_matched_requests?}
               class="mt-2 border-t border-line pt-4"
             />
           </section>
@@ -186,7 +193,7 @@ defmodule AwareRentalWeb.Panel.DemandLive do
 
   defp load_matched_requests(socket, voivodeship) do
     socket = assign(socket, :matched_requests_voivodeship, voivodeship)
-    matched_requests = matched_requests_page(socket.assigns, 0)
+    page = matched_requests_page(socket.assigns, nil)
 
     socket
     |> assign(
@@ -195,18 +202,32 @@ defmodule AwareRentalWeb.Panel.DemandLive do
         voivodeship: voivodeship
       })
     )
-    |> assign(:matched_requests_loaded, length(matched_requests))
+    |> assign(:matched_requests_loaded, length(page.rows))
+    |> assign(:last_matched_request, nil)
+    |> assign(:focus_matched_request_id, nil)
+    |> assign_matched_requests_end(page)
     |> assign(:no_matched_requests_text, no_matched_requests_text(voivodeship))
-    |> stream(:matched_requests, matched_requests, reset: true)
+    |> stream(:matched_requests, page.rows, reset: true)
   end
 
-  defp matched_requests_page(assigns, offset) do
-    Inquiries.list_owner_matched_requests(assigns.current_scope, %{
+  defp matched_requests_page(assigns, last_row) do
+    assigns.current_scope
+    |> Inquiries.list_owner_matched_requests(%{
       voivodeship: assigns.matched_requests_voivodeship,
-      limit: @matched_requests_page_size,
-      offset: offset
+      limit: @matched_requests_page_size + 1,
+      after: last_row
     })
+    |> Paging.split(@matched_requests_page_size)
   end
+
+  defp assign_matched_requests_end(socket, %{rows: rows, more?: more?}) do
+    socket
+    |> assign(:more_matched_requests?, more?)
+    |> update(:last_matched_request, &(List.last(rows) || &1))
+  end
+
+  defp first_inquiry_id([]), do: nil
+  defp first_inquiry_id([%{inquiry_id: inquiry_id} | _rows]), do: inquiry_id
 
   defp no_matched_requests_text(nil), do: "Brak pasujących zapotrzebowań."
 

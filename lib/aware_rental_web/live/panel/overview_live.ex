@@ -14,6 +14,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   alias AwareRental.Properties.Unit
   alias AwareRental.SpaceRequests
   alias AwareRental.Voivodeships
+  alias AwareRentalWeb.Paging
 
   @first_properties_shown 4
   @properties_page_size 20
@@ -25,8 +26,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
   def mount(_params, _session, socket) do
     scope = socket.assigns.current_scope
 
-    properties =
-      Properties.list_owner_properties(scope, %{limit: @first_properties_shown, offset: 0})
+    page = property_page(scope, %{limit: @first_properties_shown, except_ids: []})
 
     {:ok,
      socket
@@ -36,59 +36,65 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
      |> assign(:properties_page_size, @properties_page_size)
      |> assign(:offers_page_size, @offers_page_size)
      |> assign(:focus_property_id, nil)
-     |> assign(:shown_property_ids, MapSet.new(properties, & &1.id))
+     |> assign(:shown_property_ids, MapSet.new(page.rows, & &1.id))
+     |> assign(:more_properties?, page.more?)
      |> assign(:completion_forms, %{})
      |> close_unit_editor()
      |> assign_summary()
      |> assign_demand_blocks()
-     |> stream(:properties, properties)}
+     |> stream(:properties, page.rows)}
   end
 
   @impl true
   def handle_params(params, _uri, socket) do
     scope = socket.assigns.current_scope
     status = Property.status_from_param(params["status"])
-    offers = Properties.list_owner_offers(scope, status, %{limit: @offers_page_size, offset: 0})
+    page = offer_page(scope, status, [])
 
     {:noreply,
      socket
      |> assign(:offers_status, status)
      |> assign(:offers_filter_form, to_form(%{"status" => to_string(status)}))
      |> assign(:offer_count, Properties.count_owner_offers(scope, status))
-     |> assign(:loaded_offer_ids, MapSet.new(offers, & &1.id))
-     |> stream(:offers, offers, reset: true)}
+     |> assign(:loaded_offer_ids, MapSet.new(page.rows, & &1.id))
+     |> assign(:more_offers?, page.more?)
+     |> assign(:focus_offer_id, nil)
+     |> stream(:offers, page.rows, reset: true)}
   end
 
   @impl true
   def handle_event("show_more_properties", _params, socket) do
-    properties =
-      Properties.list_owner_properties(socket.assigns.current_scope, %{
+    page =
+      property_page(socket.assigns.current_scope, %{
         limit: @properties_page_size,
-        offset: MapSet.size(socket.assigns.shown_property_ids)
+        except_ids: MapSet.to_list(socket.assigns.shown_property_ids)
       })
 
     {:noreply,
      socket
-     |> assign(:focus_property_id, first_id(properties))
+     |> assign(:focus_property_id, first_id(page.rows))
+     |> assign(:more_properties?, page.more?)
      |> update(
        :shown_property_ids,
-       &MapSet.union(&1, MapSet.new(properties, fn row -> row.id end))
+       &MapSet.union(&1, MapSet.new(page.rows, fn row -> row.id end))
      )
-     |> stream(:properties, properties)}
+     |> stream(:properties, page.rows)}
   end
 
   def handle_event("show_more_offers", _params, socket) do
-    offers =
-      Properties.list_owner_offers(
+    page =
+      offer_page(
         socket.assigns.current_scope,
         socket.assigns.offers_status,
-        %{limit: @offers_page_size, offset: MapSet.size(socket.assigns.loaded_offer_ids)}
+        MapSet.to_list(socket.assigns.loaded_offer_ids)
       )
 
     {:noreply,
      socket
-     |> update(:loaded_offer_ids, &MapSet.union(&1, MapSet.new(offers, fn row -> row.id end)))
-     |> stream(:offers, offers)}
+     |> update(:loaded_offer_ids, &MapSet.union(&1, MapSet.new(page.rows, fn row -> row.id end)))
+     |> assign(:more_offers?, page.more?)
+     |> assign(:focus_offer_id, if(page.more?, do: nil, else: first_id(page.rows)))
+     |> stream(:offers, page.rows)}
   end
 
   def handle_event("filter_offers", params, socket) do
@@ -593,6 +599,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 loaded={MapSet.size(@shown_property_ids)}
                 total={@property_count}
                 page_size={@properties_page_size}
+                more={@more_properties?}
                 variant={:link}
                 class="mt-4"
               />
@@ -739,6 +746,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                         <.link
                           navigate={property_path(offer)}
                           id={"offer-link-#{offer.id}"}
+                          phx-mounted={@focus_offer_id == offer.id && JS.focus()}
                           class={[
                             "underline-offset-4 hover:text-brand-strong hover:underline",
                             "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
@@ -773,6 +781,7 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
                 loaded={MapSet.size(@loaded_offer_ids)}
                 total={@offer_count}
                 page_size={@offers_page_size}
+                more={@more_offers?}
                 class="border-t border-line px-6 py-4"
               />
             </div>
@@ -927,6 +936,21 @@ defmodule AwareRentalWeb.Panel.OverviewLive do
     socket
     |> assign(:editing_unit, nil)
     |> assign(:unit_form, nil)
+  end
+
+  defp property_page(scope, %{limit: limit, except_ids: except_ids}) do
+    scope
+    |> Properties.list_owner_properties(%{limit: limit + 1, except_ids: except_ids})
+    |> Paging.split(limit)
+  end
+
+  defp offer_page(scope, status, except_ids) do
+    scope
+    |> Properties.list_owner_offers(status, %{
+      limit: @offers_page_size + 1,
+      except_ids: except_ids
+    })
+    |> Paging.split(@offers_page_size)
   end
 
   defp first_id([]), do: nil

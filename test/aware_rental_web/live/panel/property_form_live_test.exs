@@ -848,8 +848,11 @@ defmodule AwareRentalWeb.Panel.PropertyFormLiveTest do
 
     assert text(view, "#step-1 #distances h3") == "Odległości"
 
-    assert ids(view, "#step-1 #distance-rows > div") ==
+    assert ids(view, "#step-1 #distance-rows > fieldset") ==
              ["distance-row-0", "distance-row-1", "distance-row-2", "distance-row-3"]
+
+    assert texts(view, "#distance-rows > fieldset > legend") ==
+             ["Odległość 1", "Odległość 2", "Odległość 3", "Odległość 4"]
 
     assert text(view, "label[for='property_distances_0_place']") == "Miejsce"
     assert text(view, "label[for='property_distances_0_distance']") == "Odległość"
@@ -887,7 +890,7 @@ defmodule AwareRentalWeb.Panel.PropertyFormLiveTest do
 
     assert attribute(view, "#property_distances_1_distance", "value") == "19 km"
     assert attribute(view, "#property_distances_2_place", "value") == nil
-    assert ids(view, "#distance-rows > div") |> length() == 4
+    assert ids(view, "#distance-rows > fieldset") |> length() == 4
   end
 
   test "editing a Property shows its distances, and clearing a pair removes that distance",
@@ -992,7 +995,11 @@ defmodule AwareRentalWeb.Panel.PropertyFormLiveTest do
     {:ok, view, _html} = conn |> log_in_user(user_fixture()) |> live(@new_path)
 
     assert text(view, "#step-2 #buildings h3") == "Budynki"
-    assert ids(view, "#step-2 #building-rows > div") == Enum.map(0..7, &"building-row-#{&1}")
+    assert ids(view, "#step-2 #building-rows > fieldset") == Enum.map(0..7, &"building-row-#{&1}")
+
+    assert texts(view, "#building-rows > fieldset > legend") ==
+             Enum.map(1..8, &"Budynek #{&1}")
+
     assert text(view, "label[for='property_buildings_0_name']") == "Nazwa budynku"
     assert text(view, "label[for='property_buildings_0_area_m2']") == "Powierzchnia (m²)"
     assert attribute(view, "#property_buildings_7_name", "maxlength") == "40"

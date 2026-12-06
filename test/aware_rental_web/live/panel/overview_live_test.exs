@@ -350,6 +350,49 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
     refute has_element?(view, "#show-more-properties")
   end
 
+  test "a shown card that loses its last Unit stays in place and the next cards are neither skipped nor repeated",
+       %{conn: conn} do
+    owner = owner_fixture()
+
+    properties =
+      for index <- 1..6 do
+        property = property_fixture(%{owner: owner, name: name_at(index)})
+        %{property: property, unit: unit_fixture(%{property: property})}
+      end
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    first = hd(properties)
+    view |> element("#unit-#{first.unit.id}") |> render_click()
+    view |> element("#delete-unit") |> render_click()
+
+    assert hd(card_ids(view)) == "properties-#{first.property.id}"
+
+    view |> element("#show-more-properties") |> render_click()
+
+    assert card_ids(view) == Enum.map(properties, &"properties-#{&1.property.id}")
+    refute has_element?(view, "#show-more-properties")
+  end
+
+  test "a Property not yet shown that gains its first Unit is still loaded once, after the shown cards",
+       %{conn: conn} do
+    owner = owner_fixture()
+    scope = scope_fixture(%{owner: owner})
+    properties = for index <- 1..6, do: property_fixture(%{owner: owner, name: name_at(index)})
+    last = List.last(properties)
+
+    {:ok, view, _html} = conn |> log_in_user(scope.user) |> live(~p"/panel")
+
+    {:ok, _unit} = Properties.create_unit(scope, last.id, %{area_m2: 1_000, status: :available})
+    view |> element("#show-more-properties") |> render_click()
+
+    assert card_ids(view) ==
+             Enum.map(
+               Enum.take(properties, 4) ++ [last, Enum.at(properties, 4)],
+               &"properties-#{&1.id}"
+             )
+  end
+
   test "the Property count and cards never include another Owner's Properties", %{conn: conn} do
     owner = owner_fixture()
     for index <- 1..5, do: property_fixture(%{owner: owner, name: name_at(index)})
@@ -1062,6 +1105,20 @@ defmodule AwareRentalWeb.Panel.OverviewLiveTest do
 
     assert offer_ids(view) == offers |> Enum.take(50) |> Enum.map(&"offers-#{&1.id}")
     assert text(view, "#show-more-offers-count") == "Pokazano 50 z 52"
+  end
+
+  test "loading the offers table's last page moves focus to its first new row", %{conn: conn} do
+    owner = owner_fixture()
+    offers = for index <- 1..51, do: property_fixture(%{owner: owner, name: name_at(index)})
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(~p"/panel")
+
+    assert attribute(view, "#offer-link-#{hd(offers).id}", "phx-mounted") == nil
+
+    view |> element("#show-more-offers") |> render_click()
+
+    assert attribute(view, "#offer-link-#{List.last(offers).id}", "phx-mounted") ==
+             Phoenix.json_library().encode!([["focus", %{}]])
   end
 
   test "a Unit block with a tenant names its status in a tooltip", %{conn: conn} do

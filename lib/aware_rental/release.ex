@@ -5,13 +5,16 @@ defmodule AwareRental.Release do
       bin/aware_rental eval AwareRental.Release.migrate
       bin/aware_rental eval 'AwareRental.Release.rollback(AwareRental.Repo, 20261205120000)'
       bin/aware_rental eval 'AwareRental.Release.approve_owner("anna@firma.pl")'
+      bin/aware_rental eval AwareRental.Release.seed_example_properties
 
-  `bin/migrate` and `bin/approve_owner EMAIL` wrap the first and the last.
+  `bin/migrate`, `bin/approve_owner EMAIL` and `bin/seed_example_properties` wrap the first and
+  the last two.
   """
   use AwareRentalWeb, :verified_routes
 
   alias AwareRental.Accounts
   alias AwareRental.Accounts.User
+  alias AwareRental.ExampleProperties
   alias AwareRental.Validations
 
   @app :aware_rental
@@ -36,6 +39,26 @@ defmodule AwareRental.Release do
       {:ok, message} -> IO.puts(message)
       {:error, message} -> raise message
     end
+  end
+
+  @doc """
+  Loads the example Owners, Properties and Units, with their availability and completion dates
+  and their photos.
+
+  Only those: no sign-in, Inquiry or Space Request is created and no email is sent. Running it
+  again adds nothing.
+  """
+  def seed_example_properties do
+    {:ok, _started} = Application.ensure_all_started(@app)
+
+    created = ExampleProperties.load()
+    :ok = ExampleProperties.set_dates()
+    photos = ExampleProperties.attach_photos()
+
+    IO.puts(
+      "Dodano #{created} przykładowych nieruchomości i #{photos} zdjęć; pozostałe już istniały " <>
+        "(example Properties added: #{created}, photos: #{photos}; the rest already existed)."
+    )
   end
 
   def run_owner_approval(email) when is_binary(email) do

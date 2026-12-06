@@ -11,13 +11,14 @@ defmodule AwareRentalWeb.PagingComponents do
   attr :loaded, :integer, required: true
   attr :total, :integer, required: true
   attr :page_size, :integer, required: true
+  attr :more, :boolean, required: true, doc: "whether rows remain after the loaded ones"
   attr :variant, :atom, default: :button, values: [:button, :link]
   attr :class, :any, default: nil
 
   def load_more(assigns) do
     ~H"""
     <div
-      :if={@loaded < @total}
+      :if={@more}
       class={["flex flex-wrap items-center gap-x-4 gap-y-2", @class]}
     >
       <button
@@ -31,11 +32,11 @@ defmodule AwareRentalWeb.PagingComponents do
           variant_classes(@variant)
         ]}
       >
-        Pokaż kolejne {Measures.whole_number(min(@page_size, @total - @loaded))}
+        Pokaż kolejne {Measures.whole_number(min(@page_size, max(@total - @loaded, 1)))}
         <.icon name="hero-chevron-down" class="size-4" />
       </button>
-      <p id={"#{@id}-count"} class="text-sm text-muted">
-        Pokazano {Measures.whole_number(@loaded)} z {Measures.whole_number(@total)}
+      <p id={"#{@id}-count"} aria-live="polite" class="text-sm text-muted">
+        Pokazano {Measures.whole_number(min(@loaded, @total))} z {Measures.whole_number(@total)}
       </p>
     </div>
     """

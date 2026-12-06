@@ -9,6 +9,7 @@ defmodule AwareRentalWeb.DemandComponents do
   alias AwareRental.Measures
   alias AwareRental.MoveIn
   alias AwareRental.SpaceRequests.SpaceRequest
+  alias Phoenix.LiveView.JS
 
   @nbsp " "
 
@@ -33,6 +34,7 @@ defmodule AwareRentalWeb.DemandComponents do
 
   attr :id, :string, required: true
   attr :request, :map, required: true, doc: "a matched request summary from Inquiries"
+  attr :focus, :boolean, default: false, doc: "moves focus to the reply link once shown"
 
   def matched_request(assigns) do
     ~H"""
@@ -51,6 +53,7 @@ defmodule AwareRentalWeb.DemandComponents do
       </div>
       <.button_link
         id={"#{@id}-reply"}
+        phx-mounted={@focus && JS.focus()}
         navigate={~p"/panel/zapytania?#{%{z: @request.inquiry_id}}"}
         variant={:secondary}
         size={:small}

@@ -240,7 +240,8 @@ defmodule AwareRentalWeb.Layouts do
         aria-label={@nav_label}
         class={[
           "absolute inset-x-0 top-full z-40 hidden border-t border-white/10 bg-ink shadow-lg",
-          "xl:static xl:z-auto xl:flex xl:flex-1 xl:items-stretch xl:border-0 xl:bg-transparent xl:shadow-none"
+          "xl:static xl:z-auto xl:flex xl:flex-1 xl:items-stretch xl:justify-end xl:gap-7",
+          "xl:border-0 xl:bg-transparent xl:shadow-none"
         ]}
       >
         {render_slot(@inner_block)}
@@ -364,7 +365,7 @@ defmodule AwareRentalWeb.Layouts do
   defp account_links_classes do
     [
       "flex flex-col border-t border-white/10 px-4 py-2",
-      "xl:ml-auto xl:flex-row xl:items-center xl:gap-5 xl:border-0 xl:p-0"
+      "xl:flex-row xl:items-center xl:gap-5 xl:border-0 xl:p-0"
     ]
   end
 

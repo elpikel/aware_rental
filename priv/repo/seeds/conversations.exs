@@ -81,7 +81,7 @@
         name: "Tomasz Lisowski",
         company: "Importer części samochodowych",
         email: "t.lisowski@czesci-import.example",
-        phone: "+48 600 200 301",
+        phone: "+48 000 000 001",
         other_requirements: "Najlepiej w okolicach Lublina, blisko S17."
       }
     },
@@ -97,7 +97,7 @@
         name: "Joanna Michalak",
         company: "Dystrybutor żywności",
         email: "j.michalak@dystrybutor-zywnosci.example",
-        phone: "+48 600 200 302",
+        phone: "+48 000 000 002",
         advisor_email: "doradca@agencja-magazynowa.example"
       },
       demo_owner_status: :qualified
@@ -113,7 +113,7 @@
         name: "Piotr Kaczmarczyk",
         company: "Firma kurierska",
         email: "p.kaczmarczyk@kurier-miejski.example",
-        phone: "+48 600 200 303",
+        phone: "+48 000 000 003",
         show_company: false
       }
     },
@@ -129,7 +129,7 @@
         name: "Ewa Grabowska",
         company: "Producent mebli",
         email: "e.grabowska@meble-produkcja.example",
-        phone: "+48 600 200 304"
+        phone: "+48 000 000 004"
       }
     },
     %{
@@ -144,7 +144,7 @@
         name: "Rafał Dudek",
         company: "Producent opakowań",
         email: "r.dudek@opakowania-produkcja.example",
-        phone: "+48 600 200 305"
+        phone: "+48 000 000 005"
       }
     },
     %{
@@ -158,7 +158,7 @@
         name: "Magdalena Sikora",
         company: "Operator logistyczny 3PL",
         email: "m.sikora@operator-3pl.example",
-        phone: "+48 600 200 306"
+        phone: "+48 000 000 006"
       }
     },
     %{
@@ -172,7 +172,7 @@
         name: "Krzysztof Baran",
         company: "Hurtownia farmaceutyczna",
         email: "k.baran@hurtownia-farmacja.example",
-        phone: "+48 600 200 307"
+        phone: "+48 000 000 007"
       }
     },
     %{
@@ -187,7 +187,7 @@
         name: "Natalia Jasińska",
         company: "Sieć sklepów spożywczych",
         email: "n.jasinska@sklepy-spozywcze.example",
-        phone: "+48 600 200 308"
+        phone: "+48 000 000 008"
       }
     },
     %{
@@ -202,7 +202,7 @@
         name: "Bartosz Wieczorek",
         company: "Sieć sklepów DIY",
         email: "b.wieczorek@sklepy-diy.example",
-        phone: "+48 600 200 309",
+        phone: "+48 000 000 009",
         other_requirements: "Lokalizacja do ustalenia, ważny dostęp do autostrady."
       }
     },
@@ -216,7 +216,7 @@
         name: "Aleksandra Pietrzak",
         company: "Hurtownia elektryczna",
         email: "a.pietrzak@hurtownia-elektryczna.example",
-        phone: "+48 600 200 310"
+        phone: "+48 000 000 010"
       }
     }
   ],

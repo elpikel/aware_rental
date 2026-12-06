@@ -342,10 +342,11 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                     field={@form[:distances]}
                     append={@blank_distances}
                   >
-                    <div
+                    <fieldset
                       id={"distance-row-#{distance.index}"}
                       class="grid grid-cols-1 gap-3 rounded-xl bg-ground p-4 ring-1 ring-line sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
                     >
+                      <legend class="sr-only">Odległość {distance.index + 1}</legend>
                       <.text_field
                         field={distance[:place]}
                         label="Miejsce"
@@ -356,7 +357,7 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                         label="Odległość"
                         maxlength={Distance.max_length(:distance)}
                       />
-                    </div>
+                    </fieldset>
                   </.inputs_for>
                 </div>
                 <p
@@ -489,10 +490,11 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                     field={@form[:buildings]}
                     append={@blank_buildings}
                   >
-                    <div
+                    <fieldset
                       id={"building-row-#{building.index}"}
                       class="grid grid-cols-[minmax(0,1fr)_8rem] gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]"
                     >
+                      <legend class="sr-only">Budynek {building.index + 1}</legend>
                       <.text_field
                         field={building[:name]}
                         label="Nazwa budynku"
@@ -505,7 +507,7 @@ defmodule AwareRentalWeb.Panel.PropertyFormLive do
                         min="1"
                         inputmode="numeric"
                       />
-                    </div>
+                    </fieldset>
                   </.inputs_for>
                 </div>
                 <p

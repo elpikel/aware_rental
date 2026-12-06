@@ -109,6 +109,7 @@ defmodule AwareRental.Properties.Property do
     field :latitude, :float
     field :longitude, :float
     field :smallest_unit_m2, :integer
+    field :cover_photo, :any, virtual: true
     field :completion_date, :date
     field :property_type, Ecto.Enum, values: @property_types
     field :clear_height_m, :decimal

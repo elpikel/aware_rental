@@ -610,8 +610,10 @@ defmodule AwareRental.PropertiesTest do
     PropertiesFixtures.unit_fixture(%{property: with_units})
     PropertiesFixtures.property_fixture(%{name: "Obcy"})
 
-    first = Properties.list_owner_properties(scope, %{limit: 2, offset: 0})
-    rest = Properties.list_owner_properties(scope, %{limit: 2, offset: 2})
+    first = Properties.list_owner_properties(scope, %{limit: 2, except_ids: []})
+
+    rest =
+      Properties.list_owner_properties(scope, %{limit: 2, except_ids: Enum.map(first, & &1.id)})
 
     assert Enum.map(first ++ rest, & &1.id) == [with_units.id, draft_a.id, plain_b.id]
     assert [%Property{units: [_unit]} | _properties] = first
@@ -1312,15 +1314,18 @@ defmodule AwareRental.PropertiesTest do
     PropertiesFixtures.draft_property_fixture(%{owner: owner, name: "Szkic"})
     PropertiesFixtures.property_fixture(%{name: "Obcy", status: :available})
 
-    page = fn status, offset ->
+    page = fn status, except_ids ->
       scope
-      |> Properties.list_owner_offers(status, %{limit: 2, offset: offset})
+      |> Properties.list_owner_offers(status, %{limit: 2, except_ids: except_ids})
       |> Enum.map(& &1.name)
     end
 
-    assert page.(nil, 0) == ["A", "B"]
-    assert page.(nil, 2) == ["C"]
-    assert page.(:available, 0) == ["A", "B"]
+    shown_ids =
+      scope |> Properties.list_owner_offers(nil, %{limit: 2, except_ids: []}) |> Enum.map(& &1.id)
+
+    assert page.(nil, []) == ["A", "B"]
+    assert page.(nil, shown_ids) == ["C"]
+    assert page.(:available, []) == ["A", "B"]
     assert Properties.count_owner_offers(scope, nil) == 3
     assert Properties.count_owner_offers(scope, :available) == 2
   end
@@ -2402,6 +2407,62 @@ defmodule AwareRental.PropertiesTest do
     assert Properties.position_of(%Filter{}, %{}, elsewhere.id + draft.id + 1000) == nil
   end
 
+  @tag :tmp_dir
+  test "each listed Property carries its first photo by position as its cover photo, fetched for the whole page in one query, and no photos list",
+       %{tmp_dir: tmp_dir} do
+    owner = PropertiesFixtures.owner_fixture()
+    scope = AccountsFixtures.scope_fixture(%{owner: owner})
+    path = PhotoFixtures.jpeg_file_fixture(tmp_dir)
+
+    [with_photos, without_photos, other_with_photos] =
+      for name <- ["A", "B", "C"],
+          do: PropertiesFixtures.property_fixture(%{owner: owner, name: name})
+
+    [_first, second] =
+      for _photo <- 1..2 do
+        {:ok, photo} = Properties.add_photo(scope, with_photos.id, %{path: path})
+        photo
+      end
+
+    {:ok, _moved} = Properties.move_photo(scope, second.id, :up)
+    {:ok, other_photo} = Properties.add_photo(scope, other_with_photos.id, %{path: path})
+
+    query_count =
+      count_repo_queries(fn -> Properties.list_properties(%Filter{}, %{limit: 1, offset: 0}) end)
+
+    page_query_count =
+      count_repo_queries(fn -> Properties.list_properties(%Filter{}, %{limit: 3, offset: 0}) end)
+
+    listed = Properties.list_properties(%Filter{}, %{limit: 3, offset: 0})
+
+    assert Enum.map(listed, &{&1.id, &1.cover_photo && &1.cover_photo.id}) == [
+             {with_photos.id, second.id},
+             {without_photos.id, nil},
+             {other_with_photos.id, other_photo.id}
+           ]
+
+    assert Enum.all?(listed, &match?(%Ecto.Association.NotLoaded{}, &1.photos))
+
+    assert query_count == 2
+    assert page_query_count == 2
+  end
+
+  @tag :tmp_dir
+  test "a published Property looked up by id carries its first photo as its cover photo and no photos list",
+       %{tmp_dir: tmp_dir} do
+    owner = PropertiesFixtures.owner_fixture()
+    scope = AccountsFixtures.scope_fixture(%{owner: owner})
+    path = PhotoFixtures.jpeg_file_fixture(tmp_dir)
+    property = PropertiesFixtures.property_fixture(%{owner: owner})
+    {:ok, first} = Properties.add_photo(scope, property.id, %{path: path})
+    {:ok, _second} = Properties.add_photo(scope, property.id, %{path: path})
+
+    found = Properties.get_published_property(property.id)
+
+    assert found.cover_photo.id == first.id
+    assert %Ecto.Association.NotLoaded{} = found.photos
+  end
+
   test "a map area lists and counts only the Properties inside it" do
     owner = PropertiesFixtures.owner_fixture()
 
@@ -2745,5 +2806,31 @@ defmodule AwareRental.PropertiesTest do
              Properties.save_draft(scope, %{"name" => "Park", "buildings" => buildings.(50)})
 
     assert errors_on(fifty) == %{buildings: ["Najwyżej 8 budynków"]}
+  end
+
+  defp count_repo_queries(run) do
+    test_process = self()
+    handler_id = {:repo_query_counter, make_ref()}
+
+    :telemetry.attach(
+      handler_id,
+      [:aware_rental, :repo, :query],
+      fn _event, _measurements, _metadata, _config ->
+        if self() == test_process, do: send(test_process, :repo_query)
+      end,
+      nil
+    )
+
+    run.()
+    :telemetry.detach(handler_id)
+    drain_repo_queries(0)
+  end
+
+  defp drain_repo_queries(count) do
+    receive do
+      :repo_query -> drain_repo_queries(count + 1)
+    after
+      0 -> count
+    end
   end
 end

@@ -101,9 +101,10 @@ flowchart LR
 | `lib/aware_rental/workers/` | Oban workers (`AwareRental.Workers.*`), one per file |
 | `lib/aware_rental_web/` | Router, endpoint, plugs, controllers, LiveViews (`live/`, panel pages in `live/panel/`), components |
 | `lib/mix/tasks/` | `mix aware_rental.approve_owner` |
-| `lib/aware_rental/release.ex`, `rel/overlays/bin/` | Release tasks (`migrate/0`, `rollback/2`, `approve_owner/1`) and the release scripts `server`, `migrate`, `approve_owner` |
+| `lib/aware_rental/release.ex`, `rel/overlays/bin/` | Release tasks (`migrate/0`, `rollback/2`, `approve_owner/1`, `seed_example_properties/0`) and the release scripts `server`, `migrate`, `approve_owner`, `seed_example_properties` |
 | `priv/repo/migrations/` | Migrations; generate with `mix ecto.gen.migration` |
 | `priv/repo/seeds.exs`, `priv/repo/seeds/` | Example data for dev and test only |
+| `lib/aware_rental/example_properties.ex` | Loads the example Owners, Properties, Units, their dates and their photos (`photos.exs`, files in `photos/`) from `priv/repo/seeds/`; used by the seeds and by `bin/seed_example_properties` |
 | `assets/` | `js/app.js`, `js/hooks/`, `css/app.css`, `css/tokens.css`, `vendor/` |
 | `test/` | Mirrors `lib/`; fixtures in `test/support/fixtures/`; conventions in `.claude/project.md` |
 | `docs/` | ADRs (`adr/`), API docs for Owners' systems (`api/`), decision log, user stories |
@@ -221,7 +222,7 @@ PostgreSQL through `AwareRental.Repo`. No table prefixes, no views, no external 
 
 Voivodeships are code, not a table: `AwareRental.Voivodeships` lists the 16 and schemas use them as `Ecto.Enum` values (ADR-0001, `docs/MEMORY.md`).
 
-`mix ecto.setup` runs `priv/repo/seeds.exs`, which refuses to run unless `config :aware_rental, :seed_examples` is true (set only in `config/dev.exs` and `config/test.exs`).
+`mix ecto.setup` runs `priv/repo/seeds.exs`, which refuses to run unless `config :aware_rental, :seed_examples` is true (set only in `config/dev.exs` and `config/test.exs`). Its Properties part lives in `AwareRental.ExampleProperties`, which a release can run by hand (`bin/seed_example_properties`); the demo sign-in and the example conversations stay in the script, so they cannot reach production.
 
 ## External services
 
@@ -256,7 +257,7 @@ Req is Swoosh's API client in production (the Brevo API); no application code ma
 
 ## Deployment
 
-A Docker release image (`Dockerfile`, after the owner's other app dirmoon) runs on Coolify: the builder stage compiles, runs `mix assets.deploy` (Tailwind, esbuild with code splitting, `phx.digest`; the MapLibre chunk and the shared chunk keep esbuild's content-hashed names and are imported by those names) and `mix release`; the runner stage is Debian slim with the release under `/app`, user `nobody`. The container runs `bin/migrate` then `bin/server`, serving plain HTTP on 4000. The proxy terminates HTTPS; `force_ssl` (`config/prod.exs`) redirects by `X-Forwarded-Proto` and sends HSTS, except for `/up` and localhost. The proxy also redirects `www.awarerental.com` to `awarerental.com`; LiveView's `check_origin` accepts both. Uploaded photos live on the `/app/uploads` volume (`UPLOADS_DIR`). Oban runs inside the app (no separate worker); its Lifeline rescues jobs cut off by a restart. Production refuses to start without `DATABASE_URL`, `SECRET_KEY_BASE`, `BREVO_API_KEY` and `TEAM_EMAIL`. Dev routes (LiveDashboard, the mailbox) and the example seeds exist only in dev and test. Step by step: README, Deploy.
+A Docker release image (`Dockerfile`, after the owner's other app dirmoon) runs on Coolify: the builder stage compiles, runs `mix assets.deploy` (Tailwind, esbuild with code splitting, `phx.digest`; the MapLibre chunk and the shared chunk keep esbuild's content-hashed names and are imported by those names) and `mix release`; the runner stage is Debian slim with the release under `/app`, user `nobody`. The container runs `bin/migrate` then `bin/server`, serving plain HTTP on 4000. The proxy terminates HTTPS; `force_ssl` (`config/prod.exs`) redirects by `X-Forwarded-Proto` and sends HSTS, except for `/up` and localhost. The proxy also redirects `www.awarerental.com` to `awarerental.com`; LiveView's `check_origin` accepts both. Uploaded photos live on the `/app/uploads` volume (`UPLOADS_DIR`). Oban runs inside the app (no separate worker); its Lifeline rescues jobs cut off by a restart. Production refuses to start without `DATABASE_URL`, `SECRET_KEY_BASE`, `BREVO_API_KEY` and `TEAM_EMAIL`. Dev routes (LiveDashboard, the mailbox), the demo sign-in and the example conversations exist only in dev and test; the example Properties load in production only when someone runs `bin/seed_example_properties`. Step by step: README, Deploy.
 
 ## Decisions
 

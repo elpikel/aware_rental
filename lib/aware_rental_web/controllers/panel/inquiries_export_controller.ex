@@ -10,6 +10,8 @@ defmodule AwareRentalWeb.Panel.InquiriesExportController do
   alias AwareRental.Properties
   alias AwareRentalWeb.InquiryFilters
 
+  @batch_size 500
+
   @header [
     "Data",
     "Nieruchomość",
@@ -38,19 +40,30 @@ defmodule AwareRentalWeb.Panel.InquiriesExportController do
       |> send_chunked(200)
 
     case chunk(conn, CSV.encode([@header])) do
+      {:ok, conn} -> send_batches(conn, %{scope: scope, filters: filters, after: nil})
+      {:error, _reason} -> conn
+    end
+  end
+
+  defp send_batches(conn, %{scope: scope, filters: filters, after: after_row} = position) do
+    batch =
+      Inquiries.list_owner_inquiries(scope, filters, %{limit: @batch_size, after: after_row})
+
+    send_batch(conn, batch, position)
+  end
+
+  defp send_batch(conn, [], _position), do: conn
+
+  defp send_batch(conn, batch, position) do
+    case chunk(conn, batch |> Enum.map(&inquiry_row/1) |> CSV.encode_rows()) do
+      {:ok, conn} when length(batch) == @batch_size ->
+        send_batches(conn, %{position | after: List.last(batch)})
+
       {:ok, conn} ->
-        {:ok, conn} = Inquiries.reduce_owner_inquiry_batches(scope, filters, conn, &send_batch/2)
         conn
 
       {:error, _reason} ->
         conn
-    end
-  end
-
-  defp send_batch(inquiries, conn) do
-    case chunk(conn, inquiries |> Enum.map(&inquiry_row/1) |> CSV.encode_rows()) do
-      {:ok, conn} -> {:cont, conn}
-      {:error, _reason} -> {:halt, conn}
     end
   end
 

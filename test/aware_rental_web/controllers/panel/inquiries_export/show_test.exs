@@ -163,6 +163,37 @@ defmodule AwareRentalWeb.Controllers.Panel.InquiriesExport.ShowTest do
     assert Enum.map(rows, &(&1 |> String.split(",") |> Enum.at(6))) == companies
   end
 
+  test "an export longer than one batch holds every Inquiry once and in order, also when two share a time across the batch boundary",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    shared_time = DateTime.add(~U[2026-12-01 10:00:00Z], -500, :minute)
+
+    created =
+      for index <- 1..501 do
+        inserted_at =
+          if index == 501,
+            do: shared_time,
+            else: DateTime.add(~U[2026-12-01 10:00:00Z], -index, :minute)
+
+        inquiry_at(property, %{"company" => "Firma #{index}"}, inserted_at)
+      end
+
+    {before_tie, [at_boundary, last_created]} = Enum.split(created, 499)
+    expected = Enum.map(before_tie ++ [last_created, at_boundary], & &1.company)
+
+    body =
+      conn
+      |> log_in_user(user_fixture(%{owner: owner}))
+      |> get(~p"/panel/zapytania.csv")
+      |> response(200)
+
+    rows = body |> String.split("\r\n", trim: true) |> tl()
+
+    assert Enum.map(rows, &(&1 |> String.split(",") |> Enum.at(6))) == expected
+    assert length(String.split(body, "\uFEFF")) == 2
+  end
+
   test "a visitor who is not signed in is sent to the sign-in page", %{conn: conn} do
     conn = get(conn, ~p"/panel/zapytania.csv")
 

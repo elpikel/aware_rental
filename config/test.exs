@@ -34,6 +34,10 @@ config :aware_rental,
 # Seeds may insert example data only in dev and test
 config :aware_rental, :seed_examples, true
 
+# The seed script would copy every example photo on each of its many test runs;
+# AwareRental.ExampleProperties.attach_photos/0 is tested on its own
+config :aware_rental, :seed_example_photos, false
+
 config :aware_rental, :approve_owner_command, "mix aware_rental.approve_owner"
 
 # Jobs are only inserted; tests run them with Oban.Testing

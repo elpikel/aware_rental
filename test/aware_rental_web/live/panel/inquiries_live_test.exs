@@ -1074,6 +1074,92 @@ defmodule AwareRentalWeb.Panel.InquiriesLiveTest do
              "inquiry-detail-heading-#{newer.id}"
   end
 
+  test "an Inquiry arriving after the first page is loaded neither repeats nor hides a row of the next page",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    inquiry_at(property, %{}, ~U[2026-12-02 10:00:00Z])
+    view |> element("#load-more-inquiries") |> render_click()
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             Enum.map(inquiries, &"inquiries-#{&1.id}")
+
+    refute has_element?(view, "#load-more-inquiries")
+  end
+
+  test "an Inquiry deleted after the first page is loaded does not hide a row of the next page",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+    deleted = Enum.at(inquiries, 10)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    Repo.delete!(deleted)
+    view |> element("#load-more-inquiries") |> render_click()
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             Enum.map(inquiries, &"inquiries-#{&1.id}")
+  end
+
+  test "loading the last page moves focus to its first row and only then", %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 51)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    assert attribute(view, "#inquiries-count", "aria-live") == "polite"
+    assert attribute(view, "#load-more-inquiries-count", "aria-live") == "polite"
+    assert attribute(view, "#inquiry-link-#{hd(inquiries).id}", "phx-mounted") == nil
+
+    view |> element("#load-more-inquiries") |> render_click()
+
+    assert attribute(view, "#inquiry-link-#{List.last(inquiries).id}", "phx-mounted") ==
+             Phoenix.json_library().encode!([["focus", %{}]])
+  end
+
+  test "opening the page without a chosen Inquiry shows the first one still in the filter", %{
+    conn: conn
+  } do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    [newer, older] = inquiries_in_order(property, 2)
+
+    {:ok, view, _html} =
+      conn |> log_in_user(user_fixture(%{owner: owner})) |> live("#{@path}?status=new")
+
+    set_status(newer, :closed)
+    render_patch(view, "#{@path}?status=new")
+
+    assert attribute(view, "#inquiry-detail", "aria-labelledby") ==
+             "inquiry-detail-heading-#{older.id}"
+  end
+
+  test "after a filter with no rows, going back to a filter with rows pages from its own start without skipping",
+       %{conn: conn} do
+    owner = owner_fixture()
+    property = property_fixture(%{owner: owner})
+    inquiries = inquiries_in_order(property, 52)
+
+    {:ok, view, _html} = conn |> log_in_user(user_fixture(%{owner: owner})) |> live(@path)
+
+    view |> element("#load-more-inquiries") |> render_click()
+    change_filters(view, %{"status" => "closed"})
+    assert text(view, "#inquiries-count") == "Wyniki: 0"
+
+    change_filters(view, %{"status" => "new"})
+    view |> element("#load-more-inquiries") |> render_click()
+
+    assert ids(view, "#inquiries > li[id^='inquiries-']") ==
+             Enum.map(inquiries, &"inquiries-#{&1.id}")
+  end
+
   test "changing a filter returns the list to its first page", %{conn: conn} do
     owner = owner_fixture()
     property = property_fixture(%{owner: owner})

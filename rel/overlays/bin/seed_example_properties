@@ -1,0 +1,12 @@
+#!/bin/sh
+# Loads the example Owners, Properties, Units and photos, inside the running server (rpc),
+# so no second copy of the app starts:
+#
+#   /app/bin/seed_example_properties
+#
+# It creates no sign-in, Inquiry or Space Request and sends no email. Running it
+# again adds nothing.
+set -eu
+
+cd -P -- "$(dirname -- "$0")"
+exec ./aware_rental rpc "AwareRental.Release.seed_example_properties()"

@@ -1,5 +1,6 @@
-# Example Properties taken from public offers, for local development only.
-# Never load this data in production. Coordinates are approximate.
+# Example Properties taken from public offers. Coordinates are approximate, tenants and
+# availability are made up. Loaded by AwareRental.ExampleProperties: in development through
+# priv/repo/seeds.exs, in a release only when someone runs bin/seed_example_properties.
 [
   %{
     name: "Panattoni Park Pruszków VI",

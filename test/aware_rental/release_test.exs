@@ -6,7 +6,116 @@ defmodule AwareRental.ReleaseTest do
   import Swoosh.TestAssertions
 
   alias AwareRental.Accounts.User
+  alias AwareRental.Inquiries.Inquiry
+  alias AwareRental.Owners.Owner
+  alias AwareRental.Properties.Photo
+  alias AwareRental.Properties.Property
+  alias AwareRental.Properties.Unit
   alias AwareRental.Release
+  alias AwareRental.SpaceRequests.SpaceRequest
+
+  test "seeding example Properties in a release creates the 64 published Properties of 13 Owners and says so" do
+    output = capture_io(fn -> Release.seed_example_properties() end)
+
+    assert output ==
+             "Dodano 64 przykładowych nieruchomości i #{example_photo_count()} zdjęć; pozostałe już istniały (example Properties added: 64, photos: #{example_photo_count()}; the rest already existed).\n"
+
+    assert Repo.aggregate(Property, :count) == 64
+    assert Repo.aggregate(Owner, :count) == 13
+    assert Repo.aggregate(Unit, :count) > 0
+    assert Repo.all(from(property in Property, where: is_nil(property.published_at))) == []
+  end
+
+  test "seeding example Properties in a release creates no sign-in, Inquiry, Space Request, job or email" do
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    assert Repo.aggregate(User, :count) == 0
+    assert Repo.aggregate(Inquiry, :count) == 0
+    assert Repo.aggregate(SpaceRequest, :count) == 0
+    assert Repo.aggregate(Oban.Job, :count) == 0
+    refute_email_sent()
+  end
+
+  test "seeding example Properties in a release gives them availability and completion dates" do
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    assert Repo.all(
+             from(property in Property,
+               where: property.status == :available and is_nil(property.availability_confirmed_on)
+             )
+           ) == []
+
+    assert Repo.all(
+             from(property in Property,
+               where:
+                 property.status in [:under_construction, :planned] and
+                   is_nil(property.completion_date)
+             )
+           ) == []
+  end
+
+  test "seeding example Properties in a release gives every one of them at least one stored photo" do
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    properties = Property |> Repo.all() |> Repo.preload(:photos)
+
+    assert Enum.all?(properties, &(&1.photos != []))
+    assert Repo.aggregate(Photo, :count) == example_photo_count()
+
+    for property <- properties, photo <- property.photos do
+      assert :aware_rental
+             |> Application.fetch_env!(:uploads_dir)
+             |> Path.join(photo.storage_key)
+             |> File.exists?()
+    end
+  end
+
+  test "seeding example Properties in a release leaves a Property that already has photos as it is" do
+    capture_io(fn -> Release.seed_example_properties() end)
+    property = Repo.get_by!(Property, name: "Panattoni Park Pruszków VI")
+    Repo.delete_all(from(photo in Photo, where: photo.property_id != ^property.id))
+    kept = Repo.all(from(photo in Photo, where: photo.property_id == ^property.id))
+
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    assert Repo.all(from(photo in Photo, where: photo.property_id == ^property.id)) == kept
+    assert Repo.aggregate(Photo, :count) == example_photo_count()
+  end
+
+  test "seeding example Properties in a release a second time adds nothing and says so" do
+    capture_io(fn -> Release.seed_example_properties() end)
+    unit_ids = Unit |> Repo.all() |> Enum.map(& &1.id) |> Enum.sort()
+
+    output = capture_io(fn -> Release.seed_example_properties() end)
+
+    assert output ==
+             "Dodano 0 przykładowych nieruchomości i 0 zdjęć; pozostałe już istniały (example Properties added: 0, photos: 0; the rest already existed).\n"
+
+    assert Repo.aggregate(Property, :count) == 64
+    assert Repo.aggregate(Photo, :count) == example_photo_count()
+    assert Unit |> Repo.all() |> Enum.map(& &1.id) |> Enum.sort() == unit_ids
+  end
+
+  test "seeding example Properties in a release leaves an Owner's own Properties alone" do
+    owner = Repo.insert!(%Owner{name: "Panattoni"})
+
+    {:ok, own_property} =
+      AwareRental.Properties.create_published_property(owner, %{
+        name: "Własny magazyn",
+        town: "Radom",
+        voivodeship: :mazowieckie,
+        total_area_m2: 1000,
+        status: :available,
+        latitude: 51.4,
+        longitude: 21.15
+      })
+
+    capture_io(fn -> Release.seed_example_properties() end)
+
+    assert Repo.reload!(own_property) == own_property
+    assert Repo.aggregate(Owner, :count) == 13
+    assert Repo.aggregate(Property, :count) == 65
+  end
 
   test "approving an Owner by email in a release sets the approval date, emails a set-password link and says so" do
     user = unapproved_user_fixture(%{email: "anna@firma.pl", password: nil})
@@ -67,5 +176,11 @@ defmodule AwareRental.ReleaseTest do
     end
 
     refute_email_sent()
+  end
+
+  defp example_photo_count do
+    {photos_by_name, _bindings} = Code.eval_file("priv/repo/seeds/photos.exs")
+
+    photos_by_name |> Map.values() |> Enum.map(&length/1) |> Enum.sum()
   end
 end

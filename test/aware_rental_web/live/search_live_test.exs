@@ -4,7 +4,11 @@ defmodule AwareRentalWeb.SearchLiveTest do
   import AwareRental.PropertiesFixtures
   import Phoenix.LiveViewTest
 
+  alias AwareRental.Accounts.Scope
+  alias AwareRental.PhotoFixtures
+  alias AwareRental.Properties
   alias AwareRental.Properties.Property
+  alias AwareRental.Storage
   alias AwareRentalWeb.HeadTags
 
   @nbsp "\u00A0"
@@ -20,7 +24,7 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(view, "section#map-panel[aria-label='Mapa']")
   end
 
-  test "a Property row shows name, town and Voivodeship, status, areas, smallest Unit and base rent",
+  test "a Property row shows the thumbnail beside name, town and Voivodeship, and status, with areas, smallest Unit and base rent below",
        %{conn: conn} do
     property =
       property_fixture(%{
@@ -40,6 +44,18 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert has_element?(view, "#{row} [data-role='name']", "Panattoni Park Wrocław")
     assert has_element?(view, "#{row} [data-role='location']", "Wrocław · dolnośląskie")
     assert has_element?(view, "#{row} [data-role='status']", "W budowie")
+
+    assert has_element?(
+             view,
+             "#select-properties-#{property.id} > [data-role='heading'] [data-role='name']"
+           )
+
+    assert has_element?(
+             view,
+             "#select-properties-#{property.id} > [data-role='heading'] [data-role='thumbnail-placeholder']"
+           )
+
+    assert has_element?(view, "#select-properties-#{property.id} > [data-role='facts']")
 
     assert row_facts(view, property) == [
              "Całkowita: 46#{@nbsp}751#{@nbsp}m²",
@@ -1937,6 +1953,71 @@ defmodule AwareRentalWeb.SearchLiveTest do
     assert length(row_ids(view)) == 70
   end
 
+  @tag :tmp_dir
+  test "a row shows its Property's first photo as a thumbnail, and a row without photos a placeholder tile",
+       %{conn: conn, tmp_dir: tmp_dir} do
+    owner = owner_fixture()
+    with_photos = property_fixture(%{owner: owner, name: "Alfa Park"})
+    without_photos = property_fixture(%{owner: owner, name: "Beta Park"})
+    [_first, second] = photos_fixture(with_photos, tmp_dir, 2)
+    {:ok, _moved} = Properties.move_photo(Scope.for_owner(owner), second.id, :up)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    assert attribute(
+             view,
+             "#select-properties-#{with_photos.id} img[data-role='thumbnail']",
+             "src"
+           ) ==
+             Storage.url(second.storage_key)
+
+    assert attribute(view, "#select-properties-#{with_photos.id} img", "alt") == ""
+    assert attribute(view, "#select-properties-#{with_photos.id} img", "loading") == "lazy"
+
+    refute has_element?(
+             view,
+             "#select-properties-#{with_photos.id} [data-role='thumbnail-placeholder']"
+           )
+
+    assert attribute(
+             view,
+             "#select-properties-#{without_photos.id} [data-role='thumbnail-placeholder']",
+             "aria-hidden"
+           ) == "true"
+
+    refute has_element?(view, "#select-properties-#{without_photos.id} img")
+  end
+
+  @tag :tmp_dir
+  test "a selected row keeps its thumbnail", %{conn: conn, tmp_dir: tmp_dir} do
+    property = property_fixture(%{name: "Alfa Park"})
+    [photo] = photos_fixture(property, tmp_dir, 1)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+
+    view
+    |> element("#property-map")
+    |> render_hook("select_property", %{"id" => property.id, "from" => "map"})
+
+    assert has_element?(view, "#properties-#{property.id}[data-selected]")
+
+    assert attribute(view, "#select-properties-#{property.id} img[data-role='thumbnail']", "src") ==
+             Storage.url(photo.storage_key)
+  end
+
+  @tag :tmp_dir
+  test "rows loaded with Pokaż kolejne have thumbnails too", %{conn: conn, tmp_dir: tmp_dir} do
+    properties = numbered_properties_fixture(51, %{})
+    last = List.last(properties)
+    [photo] = photos_fixture(last, tmp_dir, 1)
+
+    {:ok, view, _html} = live(conn, ~p"/")
+    view |> element("#load-more") |> render_click()
+
+    assert attribute(view, "#select-properties-#{last.id} img[data-role='thumbnail']", "src") ==
+             Storage.url(photo.storage_key)
+  end
+
   defp numbered_properties_fixture(count, attrs) do
     owner = owner_fixture()
 
@@ -1951,4 +2032,15 @@ defmodule AwareRentalWeb.SearchLiveTest do
   defp row_id(property), do: "properties-#{property.id}"
 
   defp row_ids(view), do: ids(view, "#properties > div")
+
+  defp photos_fixture(%Property{} = property, tmp_dir, count) do
+    property = AwareRental.Repo.preload(property, :owner)
+    scope = Scope.for_owner(property.owner)
+    path = PhotoFixtures.jpeg_file_fixture(tmp_dir)
+
+    for _photo <- 1..count do
+      {:ok, photo} = Properties.add_photo(scope, property.id, %{path: path})
+      photo
+    end
+  end
 end

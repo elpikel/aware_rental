@@ -966,8 +966,8 @@ defmodule AwareRentalWeb.PropertyLiveTest do
 
     assert attribute(view, "#hero-photo img", "src") == "/uploads/#{first.storage_key}"
     assert attribute(view, "#hero-photo img", "alt") == "Park Foto: zdjęcie 1"
-    assert attribute(view, "#photos-cta", "href") == "#zdjecia"
-    assert text(view, "#photos-cta") == "Zobacz zdjęcia"
+    assert attribute(view, "#hero-photo", "aria-label") == "Powiększ: Park Foto: zdjęcie 1"
+    refute has_element?(view, "#photos-cta")
 
     assert gallery(view) ==
              Enum.map([{second, 2}, {third, 3}], fn {photo, number} ->
@@ -1013,7 +1013,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
              "gallery-photo-3"
            ]
 
-    assert attribute(view, "#photos-cta", "href") == "#zdjecia"
+    refute has_element?(view, "#photos-cta")
 
     view |> element("#gallery-photo-3") |> render_click()
     assert text(view, "#photo-viewer-counter") == "4 / 4"
@@ -1030,11 +1030,11 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
     assert Enum.map(gallery(view), & &1.src) == ["/uploads/#{second.storage_key}"]
-    assert attribute(view, "#photos-cta", "href") == "#zdjecia"
+    refute has_element?(view, "#photos-cta")
   end
 
   @tag :tmp_dir
-  test "a Property with a single photo has no gallery and Zobacz zdjęcia opens the photo full size",
+  test "a Property with a single photo has no gallery and no Zobacz zdjęcia, and the hero photo opens it full size",
        %{conn: conn, tmp_dir: tmp_dir} do
     property = property_with_photos(tmp_dir, 1)
     [photo] = property.photos
@@ -1042,12 +1042,11 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     {:ok, view, _html} = live(conn, ~p"/nieruchomosci/#{Property.slug(property)}")
 
     assert attribute(view, "#hero-photo img", "src") == "/uploads/#{photo.storage_key}"
-    refute has_element?(view, "#zdjecia")
     refute has_element?(view, "#gallery")
-    assert text(view, "#photos-cta") == "Zobacz zdjęcia"
-    assert attribute(view, "#photos-cta", "href") == nil
+    refute has_element?(view, "#photos-cta")
+    assert attribute(view, "#hero-photo", "aria-label") == "Powiększ: Park Foto: zdjęcie 1"
 
-    view |> element("#photos-cta") |> render_click()
+    view |> element("#hero-photo") |> render_click()
 
     assert text(view, "#photo-viewer-counter") == "1 / 1"
     assert attribute(view, "#photo-viewer-image", "src") == "/uploads/#{photo.storage_key}"
@@ -1062,7 +1061,7 @@ defmodule AwareRentalWeb.PropertyLiveTest do
     assert has_element?(view, "#property-hero #property-location-map")
     assert attribute(view, "#property-hero #property-location-map", "data-initial-view") == nil
     refute has_element?(view, "#location #property-location-map")
-    refute has_element?(view, "#zdjecia")
+    refute has_element?(view, "#gallery")
     refute has_element?(view, "#photos-cta")
     refute has_element?(view, "#hero-photo")
   end
